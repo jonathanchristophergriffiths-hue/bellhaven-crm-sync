@@ -53,7 +53,7 @@ The sandbox has no created date, so that step points to Created Date and Account
 ## Customers who moved or left
 
 - **Moved:** the same name and at least two past details (address, phone, administrator or care) still match. The same account is updated instead of creating a second one. If they are a current client, the app says to call first.
-- **Left:** a Bellhaven account that is not on the website, with no new owner found. A current client becomes Needs Review and gets a call. Anyone else is archived as Inactive, keeping the name and parent.
+- **Left:** a Bellhaven account that is not on the website, with no new owner found. It becomes Needs Review, because missing from a website is not proof they left. A current client gets a call. Anyone else can be archived with Edit, which keeps the name and parent.
 - **Current client** means active, with revenue or open AR. The sandbox has no better sign.
 
 Accounts with no parent and no link to Bellhaven are listed but never changed.
@@ -77,7 +77,7 @@ Each item gets one percent, rounded to the nearest 10. The parent counts most (4
 | Second account for a building | Set `duplicate_of_account`, mark Inactive |
 | On the website, not in the CRM | Create it |
 | Under Bellhaven, not on the website, new owner's account at the same address | Link to that account, following the same billing rule |
-| Under Bellhaven, not on the website, owner not found | Current client: Needs Review and a call. Otherwise: Inactive. The parent stays |
+| Under Bellhaven, not on the website, owner not found | Mark Needs Review, keep the parent. Call current clients. Archive if they left |
 
 ## Daily schedule
 

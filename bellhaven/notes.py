@@ -17,7 +17,7 @@ SECTIONS = [
         "Confident match: everything agrees, so nothing changes.",
         "Match, needs a fix: the right account, but the parent, name, address, zip or care is wrong, or it has duplicates.",
         "No CRM account: the location is on the website only, so one is created.",
-        "Under Bellhaven, not on the website: sold if another owner has an account there, archived if it is not a current client, and Needs Review if it is.",
+        "Under Bellhaven, not on the website: sold if another owner has an account there, Needs Review. Archive it if the customer left.",
     ]),
     ("SOP: the website and CRM name different parents", [
         "The app looks for a second detail besides the address: name, phone or administrator.",

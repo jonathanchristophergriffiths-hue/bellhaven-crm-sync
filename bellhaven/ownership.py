@@ -16,7 +16,7 @@ ARCHIVE_STEPS = [
     "The app looks for the same name with two matching past details (address, phone, administrator or care). "
     "If it finds one, the customer moved, and the account is updated instead.",
     "Current client (has revenue or open AR): call and ask if their address or phone changed.",
-    "Not a current client: archive. The name, parent and history stay, so they can be found if they come back.",
+    "Not a current client: if they left, click Edit and set Status to Archive. The name, parent and history stay, so they can be found if they come back.",
     "If a new owner turns up, link this account to theirs. The billing rule decides how.",
     "Never archive an account with open AR. Send it to billing first.",
 ]

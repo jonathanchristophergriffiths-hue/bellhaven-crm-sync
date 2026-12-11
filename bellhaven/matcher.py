@@ -332,13 +332,13 @@ def _propose_departed(account, accounts, contacts):
         return _proposal(
             "review", f"No longer on the website: {account['name']}",
             [gone] + ([f"Its phone is also on {', '.join(same_phone)}. Check there first."] if same_phone else []),
-            "Medium", [_patch(account, {"status": "Needs Review" if client else "Inactive"},
+            "Medium", [_patch(account, {"status": "Needs Review"},
                               "Not listed on the Bellhaven website. " + (
                                   "Call to confirm the address, phone and owner." if client
-                                  else "Not a current client, so archived."))],
+                                  else "Not a current client. Archive if they left."))],
             [account["account_id"]], [account], cap=veracity.OWNER_NOT_FOUND,
             owner=ownership.check(account, contacts.get(account["account_id"], [])),
-            advice=CALL if client else "Not a current client, so archiving is recommended. We can still pull up their name if they come back.")
+            advice=CALL if client else "Not a current client. If they left, click Edit and archive them, so we can still pull up their name if they come back.")
     different = norm.differences({"parent": successor["parent_name"], "name": successor["name"],
                                   "street": successor["billing_street"], "city": successor["billing_city"],
                                   "state": successor["billing_state"], "zip": successor["billing_zip"],
@@ -442,7 +442,7 @@ def build(locations, accounts, contact_rows, parent_name):
             unlisted.append({"account_id": account["account_id"], "account": account["name"],
                              "result": "Under Bellhaven, not on the website: "
                              + ("sold" if proposals[-1]["title"].startswith("Sold")
-                                        else "call the client" if current_client(account) else "archive")})
+                                        else "call the client" if current_client(account) else "needs review")})
         elif not account["parent_id"]:
             # Nothing ties it to Bellhaven, so a Bellhaven check has no reason to change it.
             unlisted.append({"account_id": account["account_id"], "account": account["name"],

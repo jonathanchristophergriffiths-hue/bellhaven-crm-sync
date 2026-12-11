@@ -442,10 +442,10 @@ def test_refused_write_shows_in_the_crm_log(store, crm):
 COLDWATER = "0016PVXH4B25HWR7QE"
 
 
-def test_not_a_current_client_is_archived_and_a_current_one_is_called(store, crm):
+def test_unlisted_account_needs_review_and_a_current_client_is_called(store, crm):
     go(store, crm)
     body = about(store, "website: Bellhaven of Coldwater")["body"]
-    assert body["ops"][0]["fields"]["status"] == "Inactive" and "archiving" in body["advice"]
+    assert body["ops"][0]["fields"]["status"] == "Needs Review" and "archive" in body["advice"]
     crm.rows[COLDWATER]["lifetime_revenue"] = 500
     go(store, crm)
     body = about(store, "website: Bellhaven of Coldwater")["body"]
