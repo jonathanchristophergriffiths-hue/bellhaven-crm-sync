@@ -5,6 +5,9 @@
 The daily job only fills the list. Nothing reaches the CRM until someone clicks Sync to CRM.
 """
 import hmac
+import json
+import time
+from urllib.request import Request, urlopen
 from pathlib import Path
 import secrets
 import threading
@@ -187,6 +190,28 @@ def render_card(row, names, typed=None):
 
 # ---------- pages ----------
 
+WORKFLOW_RUNS = ("https://api.github.com/repos/jonathanchristophergriffiths-hue/bellhaven-crm-sync"
+                 "/actions/workflows/daily.yml/runs?per_page=1")
+_github = {"at": 0.0, "text": ""}
+
+
+def schedule_line():
+    """When the daily job runs, and GitHub's last run of it, read from GitHub's public API.
+    Kept for five minutes so the page stays fast."""
+    if time.time() - _github["at"] > 300:
+        try:
+            with urlopen(Request(WORKFLOW_RUNS, headers={"User-Agent": "bellhaven-crm-sync"}), timeout=4) as answer:
+                last = json.load(answer)["workflow_runs"][0]
+            how = "on schedule" if last["event"] == "schedule" else "started by hand"
+            _github["text"] = (f'Last GitHub run: {escape(last["conclusion"] or last["status"])}, {how}, '
+                               f'{escape(last["created_at"].replace("T", " ").rstrip("Z"))} UTC '
+                               f'(<a href="{escape(last["html_url"])}" target="_blank" rel="noreferrer">log</a>).')
+        except (OSError, ValueError, KeyError, IndexError):
+            _github["text"] = "GitHub's last run could not be read."
+        _github["at"] = time.time()
+    return f"Runs daily at 14:07 UTC on GitHub Actions, and at 6 AM by cron. {_github['text']}"
+
+
 def waiting(rows, view="low"):
     """Items still to write, least certain first unless another view is picked."""
     rows = [r for r in rows if r["status"] in ("pending", "failed")
@@ -219,8 +244,9 @@ def render_page(store, tab="pending", extra="", message="", error="", typed=None
         body.append(f'<div class="msg err" role="alert">{escape(error)}</div>')
     if tab in groups:
         if tab == "pending" and last:
-            body.append(f'<p class="mute">Website last checked {escape(last["at"])}: {last["locations"]} communities. '
-                        "Click Edit to change a value.</p>")
+            body.append(f'<form class="act" method="post" action="/check">{KEY}<span class="mute">Website last checked '
+                        f'{escape(last["at"])}: {last["locations"]} communities. {schedule_line()}</span>'
+                        '<button>Check now</button></form>')
             body += [f'<div class="msg note">{escape(w)}</div>' for w in last["warnings"]]
         shown = groups[tab]
         if tab == "pending":
@@ -367,6 +393,14 @@ class Handler(BaseHTTPRequestHandler):
             if item and item["status"] == "rejected":
                 store.decide(item["id"], "pending")
             return self._send(303, location="/?tab=rejected")
+        if self.path == "/check":  # the same job cron and GitHub run every day. It only reads.
+            try:
+                summary = run.run(store, crm, config.BASE_URL)
+            except (ScrapeError, ValueError) as problem:
+                return self._send(200, render_page(store, error=f"Check stopped, nothing changed: {problem}"))
+            counts = summary["counts"]
+            return self._send(200, render_page(store, message=f"Checked {summary['locations']} communities. "
+                                                              f"{counts['new']} new, {counts['still_open']} still waiting."))
         if self.path == "/log":
             for system in systems.STAGES:
                 if form.get("system") in (system, "all"):

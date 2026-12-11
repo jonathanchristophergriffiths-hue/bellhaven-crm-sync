@@ -507,3 +507,13 @@ def test_a_view_sends_only_what_it_shows(store, crm):
     html = app.render_page(store, view="match")
     shown = {r["id"] for r in app.waiting(store.all(), "match")}
     assert html.count('name="id"') == len(shown) == html.count('name="only"')
+
+
+def test_check_now_runs_the_daily_job_without_writing(store, crm, monkeypatch):
+    monkeypatch.setattr(app.run, "run", lambda s, c, url: go(s, c))
+    monkeypatch.setattr(app, "schedule_line", lambda: "Runs daily.")
+    sent = {}
+    handler = type("H", (), {"path": "/check", "_send": lambda self, status, body="", location=None: sent.update(body=body)})()
+    app.Handler._act(handler, store, crm, {}, {})
+    assert "Checked 35 communities. 25 new" in sent["body"] and crm.writes == 0
+    assert 'action="/check"' in sent["body"] and "Runs daily." in sent["body"]
