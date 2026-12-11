@@ -51,6 +51,7 @@ body { padding-bottom:120px }
 .bar { position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:1px solid var(--line); z-index:3 }
 .bar button { width:100%; font-size:24px; font-weight:700; padding:18px; border-radius:10px; background:var(--go); border-color:var(--go); color:#fff }
 .pct { font-size:22px; font-weight:700; white-space:nowrap } .low { color:var(--no) } .mid { color:#8a5200 } .good { color:var(--go) }
+.vals th, .vals td:first-child, .vals td:last-child { white-space:nowrap; overflow-wrap:normal }
 td input { width:100%; min-width:120px; margin:1px 0; padding:4px 8px } tr.will td:first-child { border-left:3px solid var(--blue); padding-left:8px }
 button:disabled { opacity:.45; cursor:not-allowed } input { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; flex:1; min-width:180px }
 .field { display:block; margin:10px 0; max-width:440px } .field input,.field select { display:block; width:100%; margin-top:3px }
@@ -96,7 +97,7 @@ def render_values(row, proposal, typed, open_item):
         lines.append(f'<tr class="{"will" if v in proposal["at_stake"] else ""}"><td>{label}</td>'
                      f'<td>{escape(proposal["website"].get(v, "not listed"))}</td><td>{escape(now)}</td><td>{value}</td>'
                      f'<td><b>{percent(proposal["scores"][v])}</b></td></tr>')
-    return ('<div class="scroll"><table><tr><th></th><th>Website</th><th>CRM now</th><th>After sync</th><th>Veracity</th></tr>'
+    return ('<div class="scroll"><table class="vals"><tr><th></th><th>Website</th><th>CRM now</th><th>After sync</th><th>Veracity</th></tr>'
             + "".join(lines) + "</table></div>")
 
 
