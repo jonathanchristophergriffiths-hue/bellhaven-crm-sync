@@ -83,7 +83,7 @@ def test_every_location_is_accounted_for(store, crm):
     for row in pending(store):
         kinds[row["body"]["kind"]] = kinds.get(row["body"]["kind"], 0) + 1
     assert len(summary["matches"]) == 35
-    assert kinds == {"reparent": 4, "duplicate": 7, "chow": 2, "chow_link": 1, "rename": 3,
+    assert kinds == {"fix_details": 9, "reparent": 4, "duplicate": 7, "chow": 2, "chow_link": 1, "rename": 3,
                      "fix_zip": 1, "address": 1, "create": 4, "review": 2}
     assert crm.writes == 0  # a run only queues
 
@@ -127,7 +127,7 @@ def test_rejections_survive_reruns(store, crm):
     go(store, crm)
     for row in pending(store):
         store.decide(row["id"], "rejected")
-    assert go(store, crm)["counts"]["already_decided"] == 25
+    assert go(store, crm)["counts"]["already_decided"] == 34
     assert not pending(store) and crm.writes == 0
 
 
@@ -218,7 +218,8 @@ def test_billing_sop_both_halves(store, crm, revenue, ar, locked):
 def test_formatting_is_not_a_difference_but_real_ones_are(store, crm):
     results = {m["location"]: m for m in go(store, crm)["matches"]}
     for name in ("Bellhaven Healthcare Centre of Ashland", "Bellhaven of Marion", "Bellhaven Woods of Toledo"):
-        assert results[name]["differences"] == [] and results[name]["result"] == "Confident match"
+        # Formatting is not a difference. A different phone number is, and is fixed from the website.
+        assert results[name]["differences"] == [] and results[name]["result"] in ("Confident match", "Match, needs a fix: phone")
     assert results["Bellhaven of Zanesville"]["differences"] == ["parent", "name"]
     assert results["Bellhaven of Portsmouth"]["differences"] == ["address"]
 
@@ -292,7 +293,7 @@ def test_parent_counts_most_and_more_matches_mean_higher_scores():
 def test_most_certain_is_first(store, crm):
     go(store, crm)
     scores = [sync.with_edits(r)["score"] for r in app.waiting(store.all())]
-    assert scores == sorted(scores, reverse=True) and len(scores) == 25
+    assert scores == sorted(scores, reverse=True) and len(scores) == 34
     assert all(s % 10 == 0 for s in scores)
     assert shown(store, "Bellhaven of Coldwater")["score"] == 30  # owner not found
     assert shown(store, "PO box")["score"] == 50
@@ -401,7 +402,7 @@ def test_every_location_gets_a_plain_match_type(store, crm):
     results = {m["location"]: m["result"] for m in go(store, crm)["matches"]}
     assert results["Bellhaven of Batavia"] == "No CRM account"
     assert results["Bellhaven of Tiffin"] == "Match, needs a fix: wrong parent, billing rule applies"
-    assert results["Bellhaven of Kettering"] == "Match, needs a fix: wrong parent, old name, duplicate accounts"
+    assert results["Bellhaven of Kettering"] == "Match, needs a fix: wrong parent, old name, phone, duplicate accounts"
     assert results["Bellhaven Crossings of Lima"].startswith("Match, needs a fix: wrong parent")
 
 
@@ -438,13 +439,13 @@ def test_views_sort_by_percent(store, crm):
     percents = lambda view: [sync.with_edits(r)["score"] for r in app.waiting(store.all(), view)]
     assert percents("high") == sorted(percents("high"), reverse=True)
     assert percents("low") == sorted(percents("high"))
-    assert len(percents("high")) == 25
+    assert len(percents("high")) == 34
 
 
 def test_the_page_sends_every_item_it_shows(store, crm):
     go(store, crm)
     html = app.render_page(store)
-    assert html.count('name="id"') == 25 == html.count('name="only"')
+    assert html.count('name="id"') == 34 == html.count('name="only"')
     assert html.index("Highest percent first") < html.index("Lowest percent first")
 
 
@@ -455,7 +456,7 @@ def test_check_now_runs_the_daily_job_without_writing(store, crm, monkeypatch):
     sent = {}
     handler = type("H", (), {"path": "/check", "_send": lambda self, status, body="", location=None: sent.update(body=body)})()
     app.Handler._act(handler, store, crm, {}, {})
-    assert "Checked 35 communities. 25 new" in sent["body"] and crm.writes == 0
+    assert "Checked 35 communities. 34 new" in sent["body"] and crm.writes == 0
     assert 'action="/check"' in sent["body"] and "Runs daily." in sent["body"]
 
 
@@ -469,8 +470,31 @@ def test_owner_backed_only_by_the_website_goes_on_the_recheck_list(store, crm):
 def test_every_card_shows_every_field(store, crm):
     go(store, crm)
     html = app.render_page(store)
-    assert html.count('<table class="vals">') == 25 and "tr.same { display:none }" not in html
+    assert html.count('<table class="vals">') == 34 and "tr.same { display:none }" not in html
     tiffin = app.render_card(about(store, "Bellhaven of Tiffin"), {})
     assert "New account after sync" in tiffin and "Cedar Trail" in tiffin
     duplicate = app.render_card(about(store, "Duplicate: Kettering Care Centre"), {})
     assert "<td>Status</td>" in duplicate and "Inactive" in duplicate
+
+
+LIMA = next(a["account_id"] for a in load("accounts") if a["name"] == "Bellhaven Crossings of Lima")
+
+
+def test_the_newest_phone_wins(store, crm):
+    go(store, crm)  # the CRM's last update is older than when the check first saw the website
+    lima = about(store, "Bellhaven Crossings of Lima")["body"]
+    assert lima["ops"][0]["fields"]["phone"] == "(231) 539-3617"
+    assert any("the website's (231) 539-3617 is the newest record" in w for w in lima["why"])
+
+
+def test_a_newer_crm_phone_is_kept_and_the_website_flagged(store, crm):
+    crm.rows[LIMA]["updated_at"] = "2099-01-01 00:00:00Z"  # someone confirmed the phone in the CRM later
+    summary = go(store, crm)
+    lima = about(store, "Bellhaven Crossings of Lima")["body"]
+    assert "phone" not in lima["ops"][0]["fields"]
+    assert any("Lima" in w and "website is out of date" in w for w in summary["warnings"])
+
+
+def test_no_dates_means_the_website_is_used():
+    wins, line = matcher.newest("Phone", "(231) 539-3617", "(734) 872-9575", None, None)
+    assert wins and "no dates to compare" in line

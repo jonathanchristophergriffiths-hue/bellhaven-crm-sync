@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS proposals (
     decided_at TEXT NOT NULL DEFAULT '',
     edits TEXT NOT NULL DEFAULT '{}'   -- values typed in by hand, kept across daily runs
 );
+CREATE TABLE IF NOT EXISTS website_values (  -- when the daily check first saw each website value
+    key TEXT PRIMARY KEY, value TEXT NOT NULL, first_seen TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY, at TEXT NOT NULL, summary TEXT NOT NULL
 );
@@ -37,6 +40,19 @@ class Store:
 
     def close(self):
         self.db.close()
+
+    def first_seen(self, values):
+        """{key: value} -> {key: when this value was first seen}. A new value starts a new date."""
+        out, moment = {}, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        with self.db:
+            for key, value in values.items():
+                row = self.db.execute("SELECT value, first_seen FROM website_values WHERE key = ?", (key,)).fetchone()
+                if row and row["value"] == value:
+                    out[key] = row["first_seen"]
+                else:
+                    self.db.execute("INSERT OR REPLACE INTO website_values VALUES (?, ?, ?)", (key, value, moment))
+                    out[key] = moment
+        return out
 
     def sync(self, proposals):
         """Save this run's proposals. Decided items are never reopened."""

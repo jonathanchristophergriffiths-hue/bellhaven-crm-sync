@@ -5,6 +5,7 @@
 import sys
 
 from . import config, matcher, scraper
+from . import normalize as norm
 from .crm import Crm, CrmError
 from .store import Store
 
@@ -15,7 +16,9 @@ def run(store, crm, base_url, scrape=scraper.scrape):
     if previous and len(locations) < 0.8 * previous["locations"]:
         raise scraper.ScrapeError(f"Found {len(locations)} communities, down from {previous['locations']}. "
                                   "Stopping so a broken page does not flag good accounts as gone.")
-    result = matcher.build(locations, crm.accounts(), crm.contacts(), config.PARENT_NAME)
+    # Remember when each website phone was first seen, so the newest record can win.
+    seen = store.first_seen({l["url"]: norm.phone(l["phone"]) for l in locations if l["phone"]})
+    result = matcher.build(locations, crm.accounts(), crm.contacts(), config.PARENT_NAME, seen)
     summary = {"locations": len(locations), "counts": store.sync(result["proposals"]),
                "warnings": warnings + result["warnings"], "matches": result["matches"],
                "unlisted": result["unlisted"]}

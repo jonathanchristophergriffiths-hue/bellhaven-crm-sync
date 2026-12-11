@@ -39,6 +39,14 @@ SECTIONS = [
         "Click Edit to fix a value first. Click Leave out for anything that should not be written.",
         "The parent cannot be typed over, because the billing rule decides it.",
     ]),
+    ("Newest record wins", [
+        "Rule from my review: if a value that can change, such as the phone, is newer in the CRM, keep it. "
+        "Otherwise update the CRM to the newest confirmed record, so both match.",
+        "The website's date is when the daily check first saw that value. The CRM's is the account's last update.",
+        "Website newer: the card shows the change and both dates. CRM newer: nothing is written, "
+        "and a note at the top says the website is out of date.",
+        "No dates to compare: the website is used, and the card says so.",
+    ]),
     ("Billing rule", [
         "Revenue history and open AR above zero: the parent never changes. The old account stays as it is, "
         "a new one is created under the correct parent, and the old one links to it.",

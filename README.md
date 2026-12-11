@@ -95,3 +95,12 @@ There are two ways to run it. Both only read the CRM.
 - The billing rule is checked a second time at that moment.
 - After a write, the account is read back to confirm it saved and nothing else on it changed.
 - If the site looks broken or loses more than 20% of its locations, the run stops and lists nothing.
+
+## Newest record wins
+
+For a value that can change, such as the phone, the newest confirmed record wins, so the website and the CRM end up matching.
+
+- The website's date is when the daily check first saw that value (saved in `website_values`). The CRM's is the account's `updated_at`.
+- Website newer: the card shows the change and both dates.
+- CRM newer: nothing is written, and a note at the top says the website is out of date.
+- No dates: the website is used, and the card says so.

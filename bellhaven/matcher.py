@@ -9,7 +9,7 @@ A shared name in another city is never a match ("Amberly Manor" also exists in C
 import hashlib
 import json
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 
 from . import normalize as norm
 from . import ownership, veracity
@@ -177,6 +177,31 @@ def _why_kept(location, extra, keeper, parent, contacts):
     return "Tie-break: both were equally good, so the lowest id is kept."
 
 
+def _when(text):
+    """A time from the CRM ("2026-12-11 17:02:19Z") or from this app ("2026-12-11 17:10:05 UTC"), or None."""
+    text = str(text or "").replace("T", " ").replace("Z", "").replace(" UTC", "").strip()
+    for shape, size in (("%Y-%m-%d %H:%M:%S", 19), ("%Y-%m-%d %H:%M", 16)):
+        try:
+            return datetime.strptime(text[:size], shape)
+        except ValueError:
+            pass
+    return None
+
+
+def newest(label, website_value, crm_value, website_seen, crm_updated):
+    """For a value that can change: the newest confirmed record wins. Returns (website wins, plain line).
+    The website's date is when the daily check first saw this value. The CRM's is the account's last update."""
+    seen, updated = _when(website_seen), _when(crm_updated)
+    stamp = lambda moment: moment.strftime("%b %d %H:%M UTC")
+    if seen and updated and updated > seen:
+        return False, (f"{label}: the CRM's {crm_value} is newer (CRM updated {stamp(updated)}, website's "
+                       f"{website_value} first seen {stamp(seen)}). The CRM is kept. The website is out of date.")
+    if seen and updated:
+        return True, (f"{label}: the website's {website_value} is the newest record "
+                      f"(first seen {stamp(seen)}, CRM last updated {stamp(updated)}).")
+    return True, f"{label}: no dates to compare, so the website's {website_value} is used."
+
+
 def _short(parent_name):
     return (parent_name or "no parent").replace(" (Parent Account)", "")
 
@@ -209,15 +234,20 @@ def _owner(location, account, contacts):
     return ownership.check(account, people, signals(location, account, people))
 
 
-def _propose_fix(location, account, parent, contacts, tied, moved=False):
+def _propose_fix(location, account, parent, contacts, tied, moved=False, seen=None, notices=None):
     """Parent, name and zip fixes for the surviving account. Returns proposals."""
     out, changes, why, notes = [], {}, [], []
     new_address = norm.street(account["billing_street"]) != norm.street(location["street"]) \
         and not norm.is_po_box(account["billing_street"])
     if moved:
         why.append("The name and at least two past details still match, so this is the same customer in a new place.")
-    if (moved or new_address) and norm.phone(account["phone"]) != norm.phone(location["phone"]):
-        changes["phone"] = location["phone"]
+    if location["phone"] and norm.phone(account["phone"]) != norm.phone(location["phone"]):
+        website_wins, line = newest("Phone", location["phone"], account["phone"], seen, account.get("updated_at"))
+        if website_wins:
+            changes["phone"] = location["phone"]
+            why.append(line)
+        elif notices is not None:
+            notices.append(f"{location['name']}: {line}")
     if account["parent_id"] != parent["account_id"]:
         changes["parent_id"] = parent["account_id"]
         was = account["parent_name"] or "no parent"
@@ -341,8 +371,10 @@ def _propose_departed(account, accounts, contacts):
         [account["account_id"], successor["account_id"]], [account, successor], agrees=same)
 
 
-def build(locations, accounts, contact_rows, parent_name):
-    """Return {"proposals": [...], "matches": [...], "warnings": [...]}."""
+def build(locations, accounts, contact_rows, parent_name, website_seen=None):
+    """Return {"proposals": [...], "matches": [...], "warnings": [...]}.
+    website_seen: {location url: when the daily check first saw its current phone}."""
+    website_seen = website_seen or {}
     parents = [a for a in accounts if a["name"] == parent_name and not a["parent_id"]]
     if len(parents) != 1:
         raise ValueError(f"Expected one parent account named {parent_name!r}, found {len(parents)}.")
@@ -386,7 +418,8 @@ def build(locations, accounts, contact_rows, parent_name):
             # Lowest id breaks a tie, so every run picks the same account.
             keeper = max(sorted(movable, key=lambda a: a["account_id"]), key=rank)
             tied = any(a is not keeper and rank(a) == rank(keeper) for a in movable)
-            fixes = _propose_fix(location, keeper, parent, contacts, tied, moved)
+            fixes = _propose_fix(location, keeper, parent, contacts, tied, moved,
+                                 website_seen.get(location["url"]), warnings)
             proposals += fixes
             if fixes and fixes[0]["kind"] == "reparent":
                 depends_on = fixes[0]["id"]
