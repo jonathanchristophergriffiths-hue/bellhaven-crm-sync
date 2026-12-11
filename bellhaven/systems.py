@@ -1,6 +1,6 @@
 """The Systems tab: each stage the data goes through, and an error check for each one.
 
-The first three stages are checked for real. The sandbox has no downstream tools, so
+The first two stages are checked for real. The sandbox has no downstream tools, so
 billing, marketing and support are modeled: each keeps its own copy of the fields it
 needs, and its log compares that copy with the CRM.
 """
@@ -14,11 +14,9 @@ RULE = "If a system's copy of an account differs from the CRM, it is out of sync
 STAGES = {  # stage: (name, what syncs, what its log checks)
     "scraper": ("1. Scraper", "Name, address, care, phone, administrator",
                 "Page errors, missing page sections, change in the number of communities"),
-    "engine": ("2. Veracity and billing rule", "Percent for each field, and the change of ownership rule",
-               "Unreadable revenue or AR, tie-breaks"),
-    "crm": ("3. Sync to CRM (Salesforce)", "New and updated accounts, change of ownership links",
+    "crm": ("2. Sync to CRM (Salesforce)", "New and updated accounts, change of ownership links",
             "Refused writes and API errors, then reads every written value back"),
-    "billing": ("4. Billing / ERP", "Parent, address, open AR, change of ownership link",
+    "billing": ("3. Billing / ERP", "Parent, address, open AR, change of ownership link",
                 "Accounts still waiting to arrive, values that differ, open AR with no owner"),
     "marketing": ("Marketing automation", "Name, parent, care type, status", "Accounts still waiting to arrive, values that differ"),
     "support": ("Support desk (Zendesk)", "Name, phone, address, status", "Accounts still waiting to arrive, values that differ"),
@@ -83,20 +81,6 @@ def check_scraper(store, base_url, scrape):
     return problems, f"{len(locations)} communities read. Every page loaded with a name, address and care.", warnings
 
 
-def check_engine(store, accounts):
-    problems, locked = [], 0
-    for a in accounts:
-        try:
-            locked += matcher.billing_locked(a)
-        except ValueError:
-            problems.append(f"{a['name']} ({a['account_id']}): revenue \"{a['lifetime_revenue']}\" or open AR "
-                            f"\"{a['outstanding_ar']}\" cannot be read.")
-    ties = [f"Tie-break: {r['body']['title']}. The duplicates were equally good, so check this pick." for r in store.all()
-            if r["status"] == "pending" and any("tie-break" in w for w in r["body"]["why"])]
-    return problems, (f"Revenue and open AR read on {len(accounts)} accounts. "
-                      f"{locked} have both, so their parent is protected."), ties
-
-
 def check_sync(store, accounts):
     refused = [f"{r['body']['title']}: {r['message']}" for r in store.all() if r["status"] == "failed"]
     changed, summary = check_crm(store, accounts)
@@ -127,8 +111,6 @@ def run_log(store, crm, base_url, system, scrape=scraper.scrape):
     try:
         if system == "scraper":
             problems, summary, notes = check_scraper(store, base_url, scrape)
-        elif system == "engine":
-            problems, summary, notes = check_engine(store, crm.accounts())
         elif system == "crm":
             problems, summary, notes = check_sync(store, crm.accounts())
         else:
@@ -159,7 +141,7 @@ def page(store, form_key):
            f'<div class="down">{down}</div></div>'
            f'<form class="act" method="post" action="/log">{key}<button name="system" value="all">Run every log</button></form></div>',
            f'<div class="card scroll"><table><tr><th>Stage</th><th>What syncs</th><th>What its log checks</th></tr>{table}</table></div>',
-           '<p class="mute">Stages 1 to 3 are checked for real. The tools after the CRM are a model, because the sandbox does '
+           '<p class="mute">Stages 1 and 2 are checked for real. The tools after the CRM are a model, because the sandbox does '
            "not have them. Salesforce and Zendesk come from Clipboard Health's public job posts. "
            "Their billing and marketing tools are not known.</p>"]
     for system, (name, _, _) in STAGES.items():

@@ -420,14 +420,10 @@ def test_stage_logs_find_their_own_errors(store, crm):
     go(store, crm)
     site = lambda _: (load("locations")[:30], [])
     systems.run_log(store, crm, "x", "scraper", scrape=site)
-    crm.rows[WOOSTER]["outstanding_ar"] = "unknown"
-    systems.run_log(store, crm, "x", "engine")
-    crm.rows[WOOSTER]["outstanding_ar"] = 0
     crm.rows[TIFFIN]["parent_id"] = "gone"
     systems.run_log(store, crm, "x", "billing")
     logs = store.load_logs()
     assert "30 communities" in logs["scraper"]["problems"][0]
-    assert "cannot be read" in logs["engine"]["problems"][0] and "Kettering" in logs["engine"]["notes"][0]
     assert "no parent account" in logs["billing"]["problems"][0]
 
 

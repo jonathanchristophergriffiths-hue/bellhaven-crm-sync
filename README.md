@@ -102,9 +102,8 @@ Each stage has its own log in the Systems tab.
 | Stage | What its log checks | |
 |---|---|---|
 | 1. Scraper | Page errors, missing sections, change in community count | Real |
-| 2. Veracity and billing rule | Unreadable revenue or AR, tie-breaks | Real |
-| 3. Sync to CRM | Refused writes, API errors, read-back of every written value | Real |
-| 4. Billing / ERP | Accounts not arrived, values that differ, open AR with no owner | Modeled |
+| 2. Sync to CRM | Refused writes, API errors, read-back of every written value | Real |
+| 3. Billing / ERP | Accounts not arrived, values that differ, open AR with no owner | Modeled |
 | Marketing, support | Accounts not arrived, values that differ | Modeled |
 
 The modeled ones are copies kept on this computer, because the sandbox does not include those tools.
