@@ -39,7 +39,7 @@ def check_edits(proposal, form):
 
 
 def with_edits(row):
-    """The proposal with typed values put in and its percent worked out."""
+    """The proposal with typed values put in and its label worked out."""
     proposal = copy.deepcopy(row["body"])
     edits = row["edits"]
     if edits:
@@ -51,11 +51,9 @@ def with_edits(row):
         if op["action"] == "update":
             op["before"] = {f: op["expect"].get(f) for f in op["fields"] if f != "note"}
         for variable, fields in veracity.FIELDS.items():
-            if set(fields) & set(edits):
-                proposal["credits"][variable] = veracity.FROM_WEBSITE
-                if variable not in proposal["at_stake"]:
-                    proposal["at_stake"].append(variable)
-    proposal["score"] = veracity.percent(proposal["credits"], proposal["cap"])
+            if set(fields) & set(edits) and variable not in proposal["at_stake"]:
+                proposal["at_stake"].append(variable)
+    proposal["label"], proposal["label_why"] = veracity.label(proposal)
     return proposal
 
 

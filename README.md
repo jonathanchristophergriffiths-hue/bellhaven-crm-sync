@@ -26,7 +26,7 @@ Tests: `pip install pytest`, then `python -m pytest`. They use a saved copy of t
 | `normalize.py` | Makes streets, names, care labels and phones comparable |
 | `matcher.py` | Matches locations to accounts, including the billing rule |
 | `ownership.py` | Who an account belongs to, and the steps when that is unclear |
-| `veracity.py` | One percent for each item |
+| `veracity.py` | Active, Inactive or Look into this for each item |
 | `rules.py` | What each field depends on and how often it changes |
 | `sync.py` | Typed values, and the order things are written |
 | `executor.py` | The only code that writes to the CRM |
@@ -60,14 +60,18 @@ The sandbox has no created date, so that step points to Created Date and Account
 
 Accounts with no parent and no link to Bellhaven are listed but never changed.
 
-## Veracity
+## Active, Inactive or Look into this
 
-Each item gets one percent, rounded to the nearest 10. The parent counts most (40, then address 25, name 20, care 10, phone 5). Website data the CRM does not have yet still scores high. An item is capped at 30 if no owner was found, 50 for a PO box against a street address, and 60 if only the address backs the owner. These are scores from rules, not measured odds.
+Most accounts still match the website on most of their parent and child data, so each item gets a plain label instead of a percent.
+
+- **Active:** stays or becomes Active.
+- **Inactive:** a duplicate that is closed. It points to the account that is kept, so its history stays.
+- **Look into this:** not on the website, not in the CRM, Needs Review, or 3 or more of parent, name, address, care and phone out of date (`OUTDATED` in `veracity.py`).
 
 ## Syncing
 
 - **Sync to CRM** writes everything on screen. **Sync this one** writes a single item.
-- The list can be sorted by percent, or narrowed to items where the parent and at least two of name, address and care match.
+- The list can show all items, or only Active, Inactive or Look into this.
 
 ## What each finding does
 

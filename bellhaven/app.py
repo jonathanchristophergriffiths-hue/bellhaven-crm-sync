@@ -23,12 +23,12 @@ from .store import Store
 PORT = 8765
 STATIC = Path(__file__).parent / "static"
 PICTURES = {f"/img/{name}": name for name in ("customer-journey.png", "gtm-gap-map.png")}  # nothing else is served
-OPEN_BELOW = 70                    # items under this percent show their steps without a click
 FORM_KEY = secrets.token_hex(16)   # stops other websites from posting to this app
 WRITE_LOCK = threading.Lock()      # one sync at a time, so a double click cannot write twice
 KEY = f'<input type="hidden" name="key" value="{FORM_KEY}">'
 
-VIEWS = {"high": "Highest percent first", "low": "Lowest percent first"}
+VIEWS = {"all": "All", "Active": "Active", "Inactive": "Inactive", "look": "Look into this"}
+ORDER = [veracity.ACTIVE, veracity.INACTIVE, veracity.LOOK]
 
 TABS = {"pending": "To sync", "applied": "Synced", "rejected": "Left out",
         "why": "Why it matters", "notes": "How it works"}
@@ -57,7 +57,7 @@ body { padding-bottom:120px }
 .jobbar { display:flex; gap:10px; align-items:center; margin-left:auto; font-size:13px } .job { text-decoration:none; white-space:nowrap }
 .bar { position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:1px solid var(--line); z-index:3 }
 .bar button { width:100%; font-size:24px; font-weight:700; padding:18px; border-radius:10px; background:var(--go); border-color:var(--go); color:#fff }
-.pct { font-size:22px; font-weight:700; white-space:nowrap } .low { color:var(--no) } .mid { color:#8a5200 } .good { color:var(--go) }
+.label { font-weight:700; white-space:nowrap; text-align:right } .label small { display:block; font-weight:400; font-size:12px; color:var(--mute) } .low { color:var(--no) } .mid { color:#8a5200 } .good { color:var(--go) }
 .vals th, .vals td:first-child { white-space:nowrap; overflow-wrap:normal }
 [inert] input, [inert] select { border-color:transparent; background:none; padding-left:0; appearance:none; color:inherit; opacity:1 }
 td input { width:100%; min-width:120px; margin:1px 0; padding:4px 8px } tr.will td:first-child { border-left:3px solid var(--blue); padding-left:8px }
@@ -78,9 +78,10 @@ def crm_link(account_id, text=None):
     return f'<a href="{escape(url)}" target="_blank" rel="noreferrer">{escape(text or account_id)}</a>'
 
 
-def percent(number):
-    color = "low" if number < 60 else "mid" if number < 80 else "good"
-    return f'<span class="{color}">{number}%</span>'
+def label(proposal):
+    color = {veracity.ACTIVE: "good", veracity.INACTIVE: "mute", veracity.LOOK: "low"}[proposal["label"]]
+    why = f'<small>{escape(proposal["label_why"])}</small>' if proposal["label_why"] else ""
+    return f'<span class="label {color}">{escape(proposal["label"])}{why}</span>'
 
 
 # ---------- one item on the list ----------
@@ -147,14 +148,14 @@ def render_account(account):
     return f'<p>{facts}</p><div class="scroll"><table>{lines}</table></div>'
 
 
-def render_owner(owner, score):
+def render_owner(owner, look):
     """Who the account belonged to, who it belongs to now, and how to find out if that is unclear."""
     rows = "".join(f"<tr><th>{escape(label)}</th><td>{escape(value)}</td></tr>" for label, value in owner["rows"])
     title, steps = {"gone": ("Not a current client", ownership.GONE_STEPS),
                     "archive": ("Steps to find the owner or archive", ownership.ARCHIVE_STEPS),
                     "owner": ("Steps to verify the owner", ownership.OWNER_STEPS)}[owner["steps"]]
     # One line on items that are likely right. Open on the ones that need a person.
-    return (f'<details class="owner"{" open" if score < OPEN_BELOW else ""}>'
+    return (f'<details class="owner"{" open" if look else ""}>'
             f'<summary><b class="{"good" if owner["verified"] else "low"}">{escape(owner["verdict"])}</b></summary>'
             f'<div class="scroll"><table>{rows}</table></div><b>{title}</b><ol>'
             + "".join(f"<li>{escape(s)}</li>" for s in steps) + "</ol></details>")
@@ -164,14 +165,14 @@ def render_card(row, names, typed=None):
     p = sync.with_edits(row)
     open_item = row["status"] in ("pending", "failed")
     out = [f'<div class="card" id="{p["id"]}"><div class="top"><h3>{escape(p["title"])}</h3>'
-           f'<span class="pct">{percent(p["score"])}</span></div>',
+           f'{label(p)}</div>',
            "<ul>" + "".join(f"<li>{escape(w)}</li>" for w in p["why"]) + "</ul>" if p["why"] else ""]
     if row["message"]:
         out.append(f'<div class="msg {"err" if row["status"] == "failed" else ""}">{escape(row["message"])}</div>')
     if p["advice"] and open_item:
         out.append(f'<div class="msg note">{escape(p["advice"])}</div>')
     if p.get("owner"):
-        out.append(render_owner(p["owner"], p["score"]))
+        out.append(render_owner(p["owner"], p["label"] == veracity.LOOK))
     out.append(render_values(row, p, typed or {}, open_item))
     links = f' · <a href="{escape(p["source_url"])}" target="_blank" rel="noreferrer">Website page</a>' if p["source_url"] else ""
     out.append("<details><summary>Evidence and exact changes</summary>" + "".join(render_change(op, names) for op in p["ops"])
@@ -218,10 +219,11 @@ def job_status():
     return _github["text"]
 
 
-def waiting(rows, view="high"):
-    """Items still to write, most certain first unless the other view is picked."""
-    rows = [r for r in rows if r["status"] in ("pending", "failed")]
-    return sorted(rows, key=lambda r: sync.with_edits(r)["score"], reverse=view == "high")
+def waiting(rows, view="all"):
+    """Items still to write: Active first, then Inactive, then the ones to look into."""
+    rows = [(sync.with_edits(r)["label"], r) for r in rows if r["status"] in ("pending", "failed")]
+    want = {"all": None, "look": veracity.LOOK}.get(view, view)
+    return [r for lab, r in sorted(rows, key=lambda x: ORDER.index(x[0])) if want in (None, lab)]
 
 
 def render_list(rows, names, typed):
@@ -231,7 +233,7 @@ def render_list(rows, names, typed):
     return f'<form method="post" action="/sync">{KEY}<button disabled hidden></button>{cards}'
 
 
-def render_page(store, tab="pending", extra="", message="", error="", typed=None, view="high"):
+def render_page(store, tab="pending", extra="", message="", error="", typed=None, view="all"):
     rows, last = store.all(), store.last_run()
     groups = {"pending": waiting(rows), "applied": [r for r in rows if r["status"] == "applied"],
               "rejected": [r for r in rows if r["status"] == "rejected"]}
@@ -253,8 +255,8 @@ def render_page(store, tab="pending", extra="", message="", error="", typed=None
         shown = groups[tab]
         if tab == "pending":
             shown = waiting(rows, view)
-            body.append("<nav>" + "".join(f'<a href="/?view={v}" class="{"on" if v == view else ""}">{label}</a>'
-                                          for v, label in VIEWS.items()) + "</nav>")
+            body.append("<nav>" + "".join(f'<a href="/?view={v}" class="{"on" if v == view else ""}">{name} '
+                                          f'({len(waiting(rows, v))})</a>' for v, name in VIEWS.items()) + "</nav>")
         body.append(render_list(shown, names, typed or {}))
         if tab == "pending":
             # Only the items on screen are sent, so a view can be synced by itself.
@@ -341,8 +343,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path != "/":
             return self._send(404, "Not found")
         query = parse_qs(url.query)
-        tab, view = query.get("tab", ["pending"])[0], query.get("view", ["high"])[0]
-        view = view if view in VIEWS else "high"
+        tab, view = query.get("tab", ["pending"])[0], query.get("view", ["all"])[0]
+        view = view if view in VIEWS else "all"
         tab = tab if tab in TABS else "pending"
         store = Store(config.DB_PATH)
         try:
@@ -373,7 +375,7 @@ class Handler(BaseHTTPRequestHandler):
     def _act(self, store, crm, form, fields):
         item = store.get(form.get("one", ""))
         if self.path == "/sync":
-            typed, view = typed_values(form), form.get("view") if form.get("view") in VIEWS else "high"
+            typed, view = typed_values(form), form.get("view") if form.get("view") in VIEWS else "all"
             ids = [form["only"]] if "only" in form else fields.get("id", [])
             problems = save_typed(store, {i: v for i, v in typed.items() if i in ids})
             save_typed(store, {i: v for i, v in typed.items() if i not in ids})  # kept, but they cannot block this sync

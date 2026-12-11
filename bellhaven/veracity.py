@@ -1,36 +1,37 @@
-"""How likely an item is to be right, from how much the website and the CRM agree.
+"""Active, Inactive or Look into this: one plain label per item, from what the website and the CRM say.
 
-These are rule-based scores for putting the least certain items first. They are not
-measured probabilities. To change how much a variable counts, edit WEIGHTS.
+To change when an item needs a person, edit OUTDATED.
 """
 from . import normalize as norm
 
-WEIGHTS = {"parent": 40, "address": 25, "name": 20, "care": 10, "phone": 5}  # the parent counts most
 LABELS = {"parent": "Parent", "name": "Name", "address": "Address", "care": "Care", "phone": "Phone"}
 FIELDS = {"parent": ["parent_id"], "name": ["name"], "care": ["care_type"], "phone": ["phone"],
           "address": ["billing_street", "billing_city", "billing_state", "billing_zip"]}
 
-# How much of its weight a value earns
-FROM_WEBSITE = 0.9  # the website or a person supplied it, and the CRM had nothing to compare
-REPLACED = 0.75     # the website and the CRM disagree
-
-# The highest percent an item can get when something important is unclear
-OWNER_NOT_FOUND = 30
-PO_BOX = 50         # the PO box and the street address could both be right
-CHECK_OWNER = 60    # only the address ties the account to Bellhaven
-NEVER_CERTAIN = 90
+ACTIVE, INACTIVE, LOOK = "Active", "Inactive", "Look into this"
+OUTDATED = 3  # this many of the 5 parent and child values out of date means a person should look
 
 
 def agreement(location, account):
-    """Which variables are the same in both systems."""
+    """Which parent and child values are the same in both systems."""
     different = norm.differences(location, account)
-    out = {v: v not in different for v in WEIGHTS}
+    out = {v: v not in different for v in LABELS}
     out["phone"] = bool(location["phone"]) and norm.phone(location["phone"]) == norm.phone(account["phone"])
     return out
 
 
-def percent(credits, cap=NEVER_CERTAIN):
-    """One percent for the whole item, rounded to the nearest 10. Good data from the website
-    scores high even when the CRM has no account yet. An owner nobody can find scores low."""
-    earned = 100 * sum(WEIGHTS[v] * credit for v, credit in credits.items()) / sum(WEIGHTS.values())
-    return min(int(earned / 10 + 0.5) * 10, cap)
+def label(proposal):
+    """(label, reason). Most items still match on most values, so they stay Active."""
+    statuses = {op["fields"].get("status") for op in proposal["ops"]}
+    if not proposal.get("website"):
+        return LOOK, "Not on the website"
+    if proposal["kind"] == "create":
+        return LOOK, "Not in the CRM"
+    if "Needs Review" in statuses:
+        return LOOK, "Needs Review"
+    if "Inactive" in statuses:
+        return INACTIVE, ""
+    outdated = [LABELS[v].lower() for v, same in proposal.get("agrees", {}).items() if not same]
+    if len(outdated) >= OUTDATED:
+        return LOOK, "Out of date: " + ", ".join(outdated)
+    return ACTIVE, ""

@@ -283,22 +283,27 @@ def shown(store, text):
     return sync.with_edits(about(store, text))
 
 
-def test_parent_counts_most_and_more_matches_mean_higher_scores():
-    same = dict.fromkeys(veracity.WEIGHTS, True)
-    drop = {v: veracity.percent({**same, v: 0}) for v in same}
-    assert min(drop, key=drop.get) == "parent"
-    assert veracity.percent({**same, "name": 0}) > veracity.percent({**same, "name": 0, "address": 0})
-
-
-def test_most_certain_is_first(store, crm):
+def test_each_item_is_active_inactive_or_look_into_this(store, crm):
     go(store, crm)
-    scores = [sync.with_edits(r)["score"] for r in app.waiting(store.all())]
-    assert scores == sorted(scores, reverse=True) and len(scores) == 34
-    assert all(s % 10 == 0 for s in scores)
-    assert shown(store, "Bellhaven of Coldwater")["score"] == 30  # owner not found
-    assert shown(store, "PO box")["score"] == 50
-    assert shown(store, "Move to Bellhaven: Kettering")["score"] == 60  # only the address agrees
-    assert shown(store, "Create Bellhaven of Batavia")["score"] == 90  # good data the CRM does not have yet
+    lab = lambda text: shown(store, text)["label"]
+    assert lab("Bellhaven of Coldwater") == lab("Create Bellhaven of Batavia") == veracity.LOOK  # off the website / not in the CRM
+    assert lab("Duplicate: Kettering Care Centre") == veracity.INACTIVE
+    assert lab("Bellhaven Crossings of Lima") == lab("PO box") == veracity.ACTIVE  # most values still match
+    assert shown(store, "Create Bellhaven of Batavia")["label_why"] == "Not in the CRM"
+
+
+def test_lots_of_outdated_values_means_look_into_this():
+    base = {"kind": "fix_details", "website": {"name": "x"}, "ops": [{"fields": {}}]}
+    two = dict(base, agrees={"parent": False, "name": False, "address": True, "care": True, "phone": True})
+    three = dict(base, agrees={**two["agrees"], "phone": False})
+    assert veracity.label(two)[0] == veracity.ACTIVE
+    assert veracity.label(three) == (veracity.LOOK, "Out of date: parent, name, phone")
+
+
+def test_list_order_is_active_then_inactive_then_look_into_this(store, crm):
+    go(store, crm)
+    labels = [shown(store, r["body"]["title"])["label"] for r in app.waiting(store.all())]
+    assert labels == sorted(labels, key=app.ORDER.index) and len(labels) == 34
 
 
 def test_typed_value_is_written_and_survives_a_daily_run(store, crm):
@@ -434,19 +439,13 @@ def test_accounts_with_no_parent_and_no_bellhaven_link_are_left_alone(store, crm
 
 # ---------- views ----------
 
-def test_views_sort_by_percent(store, crm):
+def test_each_view_shows_and_sends_only_its_items(store, crm):
     go(store, crm)
-    percents = lambda view: [sync.with_edits(r)["score"] for r in app.waiting(store.all(), view)]
-    assert percents("high") == sorted(percents("high"), reverse=True)
-    assert percents("low") == sorted(percents("high"))
-    assert len(percents("high")) == 34
-
-
-def test_the_page_sends_every_item_it_shows(store, crm):
-    go(store, crm)
-    html = app.render_page(store)
-    assert html.count('name="id"') == 34 == html.count('name="only"')
-    assert html.index("Highest percent first") < html.index("Lowest percent first")
+    counts = {v: len(app.waiting(store.all(), v)) for v in app.VIEWS}
+    assert counts["all"] == 34 == counts["Active"] + counts["Inactive"] + counts["look"]
+    html = app.render_page(store, view="look")
+    assert html.count('name="id"') == counts["look"] == html.count('name="only"')
+    assert "%</span>" not in app.render_page(store)
 
 
 def test_check_now_runs_the_daily_job_without_writing(store, crm, monkeypatch):

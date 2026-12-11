@@ -101,19 +101,17 @@ FIX_LABELS = {"parent_id": "wrong parent", "name": "old name", "billing_street":
 
 
 def _proposal(kind, title, why, confidence, ops, key, accounts=(), location=None,
-              contacts=None, depends_on=None, advice="", agrees=None, credit=veracity.REPLACED,
-              cap=veracity.NEVER_CERTAIN, owner=None):
+              contacts=None, depends_on=None, advice="", agrees=None, owner=None):
     # The id comes from the decision itself, not from the evidence, so a decided
     # item keeps its id on every later run and is never proposed again.
     digest = hashlib.sha256(json.dumps([kind, *key]).encode()).hexdigest()[:16]
     contacts = contacts or {}
     if agrees is None:
-        agrees = veracity.agreement(location, accounts[0]) if location and accounts else dict.fromkeys(veracity.WEIGHTS, False)
-    credits = {v: 1 if same else credit for v, same in agrees.items()}
+        agrees = veracity.agreement(location, accounts[0]) if location and accounts else dict.fromkeys(veracity.LABELS, False)
     written = {f for op in ops for f in op["fields"]}
-    at_stake = [v for v in credits if not agrees[v] and written & set(veracity.FIELDS[v])]
+    at_stake = [v for v in agrees if not agrees[v] and written & set(veracity.FIELDS[v])]
     return {
-        "credits": credits, "cap": cap, "at_stake": at_stake, "website": _website_values(location),
+        "agrees": agrees, "at_stake": at_stake, "website": _website_values(location),
         "id": digest, "kind": kind, "title": title, "why": why, "confidence": confidence,
         "advice": advice, "owner": owner, "ops": ops, "depends_on": depends_on,
         "source_url": location["url"] if location else "",
@@ -219,8 +217,7 @@ def _propose_create(location, accounts, parent, contacts):
     return _proposal(
         "create", f"Create {location['name']}", why, "Medium" if near else "High",
         [_create(location, parent, f"Created from the Bellhaven website: {location['url']}")],
-        _place_key(location), near, location, contacts, agrees=dict.fromkeys(veracity.WEIGHTS, False),
-        credit=veracity.FROM_WEBSITE)
+        _place_key(location), near, location, contacts, agrees=dict.fromkeys(veracity.LABELS, False))
 
 
 def _website_address(location):
@@ -281,16 +278,14 @@ def _propose_fix(location, account, parent, contacts, tied, moved=False, seen=No
             kind, f"{verb}: {account['name']}" + (f" → {location['name']}" if "name" in changes else ""),
             why, "Medium" if tied else "High", [_patch(account, changes, " ".join(notes))],
             [account["account_id"], sorted(changes.items())], [account], location, contacts,
-            owner=owner, advice=CALL if new_address and ownership.current_client(account) else "",
-            cap=veracity.CHECK_OWNER if tied or (owner and not owner["verified"]) else veracity.NEVER_CERTAIN))
+            owner=owner, advice=CALL if new_address and ownership.current_client(account) else ""))
     if norm.is_po_box(account["billing_street"]):
         out.append(_proposal(
             "address", f"Replace PO box with street address: {account['name']}",
             ["A PO box can be where invoices are meant to go, so the website cannot prove it is wrong."],
             "Low", [_patch(account, _website_address(location))],
             [account["account_id"], location["street"]], [account], location, contacts,
-            advice="Suggest leaving this out unless billing confirms the PO box is out of date.",
-            cap=veracity.PO_BOX))
+            advice="Suggest leaving this out unless billing confirms the PO box is out of date."))
     return out
 
 
@@ -347,14 +342,14 @@ def _propose_departed(account, accounts, contacts):
                               "Not listed on the Bellhaven website. " + (
                                   "Call to confirm the address, phone and owner." if client
                                   else "Not a current client. Archive if they left."))],
-            [account["account_id"]], [account], cap=veracity.OWNER_NOT_FOUND,
+            [account["account_id"]], [account],
             owner=ownership.check(account, contacts.get(account["account_id"], [])),
             advice=CALL if client else "If this customer left, click Edit and archive them, so we can pull up their name if they come back.")
     different = norm.differences({"parent": successor["parent_name"], "name": successor["name"],
                                   "street": successor["billing_street"], "city": successor["billing_city"],
                                   "state": successor["billing_state"], "zip": successor["billing_zip"],
                                   "care": [successor["care_type"]]}, account)
-    same = {v: v not in different for v in veracity.WEIGHTS}
+    same = {v: v not in different for v in veracity.LABELS}
     same["phone"] = norm.phone(successor["phone"]) == norm.phone(account["phone"])
     sold = f"Sold: {successor['name']} ({_short(successor['parent_name'])}) is active at this address."
     if billing_locked(account):

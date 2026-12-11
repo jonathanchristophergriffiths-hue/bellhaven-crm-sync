@@ -27,15 +27,14 @@ SECTIONS = [
         *ownership.OWNER_STEPS,
     ]),
     ("SOP: current client, not on the website and no known owner", ownership.ARCHIVE_STEPS),
-    ("Veracity percent", [
-        "Each item gets one percent, rounded to the nearest 10. The parent counts most (40), then address (25), name (20), care (10) and phone (5).",
-        "Data that is on the website but not in the CRM yet is still good data, so it scores high.",
-        "Owner not found is 30. A PO box against a street address is 50. An owner backed only by the address is 60.",
-        "Nothing goes above 90. These are scores from rules, not measured odds.",
+    ("Active, Inactive or Look into this", [
+        "Most accounts still match the website on most of their parent and child data, so they stay Active.",
+        "A duplicate that is closed is Inactive. It points to the account that is kept, so its history stays.",
+        "Look into this: not on the website, not in the CRM, Needs Review, or 3 or more of parent, name, address, care and phone out of date.",
     ]),
     ("Sync to CRM", [
         "The big button writes everything shown, then checks the website again. Sync this one writes a single item.",
-        "Sort by percent, or show only the items where the parent and at least two of name, address and care match.",
+        "Show all, or only Active, Inactive or Look into this. The button writes only what is shown.",
         "Click Edit to fix a value first. Click Leave out for anything that should not be written.",
         "The parent cannot be typed over, because the billing rule decides it.",
     ]),
