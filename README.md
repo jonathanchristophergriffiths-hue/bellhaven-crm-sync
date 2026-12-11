@@ -32,7 +32,8 @@ Tests: `pip install pytest`, then `python -m pytest`. They use a saved copy of t
 | `app.py` | The screen |
 | `contacts.py`, `systems.py`, `notes.py` | Customer updates, connected systems, how it works |
 | `store.py` | Remembers every item and decision (SQLite) |
-| `schedule/crontab` | Daily schedule |
+| `.github/workflows/daily.yml` | Daily schedule on GitHub |
+| `schedule/crontab` | Daily schedule on your own machine |
 
 ## Matching
 
@@ -57,6 +58,13 @@ Each variable gets a percent. The more the website and CRM agree, the higher eve
 | On the website, not in the CRM | Create it |
 | Under Bellhaven, not on the website, new owner's account at the same address | Link to that account, following the same billing rule |
 | Under Bellhaven, not on the website, owner unknown | Mark Needs Review, keep the parent |
+
+## Daily schedule
+
+There are two ways to run it. Both only read the CRM.
+
+- **GitHub Actions** (`.github/workflows/daily.yml`): runs every day at 14:07 UTC and reports the counts on the Actions page. It needs a repository secret named `BELLHAVEN_TOKEN`. Each run starts fresh, so it does not know what was left out in the app, and it cannot compare the community count with the day before.
+- **Cron** (`schedule/crontab`): runs at 6 AM on the machine that has the app. This one fills the app's list and remembers every decision.
 
 ## Why re-runs are safe
 

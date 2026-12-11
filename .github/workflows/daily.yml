@@ -1,0 +1,32 @@
+# Checks the Bellhaven website against the CRM every day and reports the counts.
+# It only reads. Nothing reaches the CRM until a person clicks Sync to CRM in the app.
+# Needs one repository secret: BELLHAVEN_TOKEN.
+name: Daily Bellhaven check
+
+on:
+  schedule:
+    - cron: "7 14 * * *"  # 14:07 UTC, which is 6:07 AM Pacific in winter and 7:07 AM in summer
+  workflow_dispatch:  # adds a "Run workflow" button
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-bellhaven-check  # never two runs at once
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Compare the website with the CRM
+        env:
+          BELLHAVEN_BASE_URL: https://analyst-assessment-production.up.railway.app
+          BELLHAVEN_TOKEN: ${{ secrets.BELLHAVEN_TOKEN }}
+        run: |
+          set -o pipefail
+          python -m bellhaven.run 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
