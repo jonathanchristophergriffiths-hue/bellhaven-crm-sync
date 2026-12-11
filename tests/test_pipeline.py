@@ -182,13 +182,66 @@ def test_half_empty_site_stops_the_run(store, crm):
 
 
 def test_scraper_finds_home_page_only_community():
-    card = lambda name: f"<h1>{name}</h1><dl><dt>Address</dt><dd>1 Main St<br>Lima, OH 45801</dd></dl>"
+    card = lambda name, number=1: (
+        f"<title>{name} — Parent Co</title><h1>{name}</h1><dl><dt>Address</dt><dd>{number} Main St<br>Lima, OH 45801"
+        "</dd><dt>Care Offerings</dt><dd><span>Assisted Living</span></dd></dl>")
     site = {"http://s/": 'We serve 2 communities <a href="/communities">x</a><a href="/communities/hidden">y</a>',
             "http://s/communities": '1 communities listed <a href="/communities/a">A</a>',
-            "http://s/communities/a": card("A"), "http://s/communities/hidden": card("Hidden")}
+            "http://s/communities/a": card("A"), "http://s/communities/hidden": card("Hidden", 2)}
     found, warnings = scraper.scrape("http://s", fetch=site.__getitem__)
     assert {l["name"] for l in found} == {"A", "Hidden"}
     assert warnings == ["Hidden is on the website but missing from its directory."]
+    site["http://s/communities/hidden"] = card("Hidden", 1)
+    with pytest.raises(scraper.ScrapeError, match="same address"):
+        scraper.scrape("http://s", fetch=site.__getitem__)
+
+
+@pytest.mark.parametrize("revenue,ar,locked", [(100, 50, True), (100, 0, False), (0, 50, False), (0, 0, False),
+                                               (None, None, False)])
+def test_billing_sop_both_halves(store, crm, revenue, ar, locked):
+    crm.rows[TIFFIN].update(lifetime_revenue=revenue, outstanding_ar=ar)
+    before = crm.get(TIFFIN)
+    go(store, crm)
+    approve_all(store, crm)
+    after = crm.get(TIFFIN)
+    if locked:
+        new = crm.get(after["chow_current_account"])
+        assert new["parent_id"] == BELLHAVEN
+        assert {**after, "chow_current_account": ""} == before
+    else:
+        assert after["parent_id"] == BELLHAVEN and not after["chow_current_account"]
+        assert sum(a["billing_street"] == before["billing_street"] for a in crm.accounts()) == 1
+
+
+def test_formatting_is_not_a_difference_but_real_ones_are(store, crm):
+    results = {m["location"]: m for m in go(store, crm)["matches"]}
+    for name in ("Bellhaven Healthcare Centre of Ashland", "Bellhaven of Marion", "Bellhaven Woods of Toledo"):
+        assert results[name]["differences"] == [] and results[name]["result"] == "Confident match"
+    assert results["Bellhaven of Zanesville"]["differences"] == ["parent", "name"]
+    assert results["Bellhaven of Portsmouth"]["differences"] == ["address"]
+
+
+def test_wrong_care_type_is_proposed(store, crm):
+    crm.rows["001W5G121A7SMRP58M"]["care_type"] = "Memory Care"
+    go(store, crm)
+    op = about(store, "Fix details: Bellhaven of Wooster")["body"]["ops"][0]
+    assert op["fields"]["care_type"] == "Skilled Nursing"
+
+
+def test_one_account_cannot_match_two_locations(store, crm):
+    locations = load("locations")
+    locations.append({**locations[0], "name": "Copy"})
+    with pytest.raises(ValueError, match="matches both"):
+        go(store, crm, locations)
+    assert not store.all()
+
+
+def test_locked_account_beside_a_movable_one_only_gets_the_link(store, crm):
+    crm.rows["001B7XZAA3AFALS9GP"].update(parent_id="001FJZYHR7MLFMNPLL")
+    crm.rows["001WR41PYNWXCAE2X4"].update(lifetime_revenue=10, outstanding_ar=10)
+    go(store, crm)
+    op = about(store, "Link old account to current one: Kettering Care Centre")["body"]["ops"][0]
+    assert list(op["fields"]) == ["chow_current_account"]
 
 
 @pytest.mark.parametrize("a,b", [("750 Stewart Road", "750 Stewart Rd"), ("3313 Wilmington Pk", "3313 Wilmington Pike"),

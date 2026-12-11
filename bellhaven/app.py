@@ -25,6 +25,7 @@ KINDS = {  # kind: (heading, one-line explanation), in review order
     "duplicate": ("Duplicates", "Second account for the same building."),
     "rename": ("Outdated name", "Right account and parent, old name."),
     "fix_zip": ("Wrong zip", "Right account, zip does not match."),
+    "fix_details": ("Wrong address or care type", "Right account, details do not match."),
     "create": ("Missing from the CRM", "On the website with no CRM account."),
     "review": ("Needs a person to check", "Not enough proof to change ownership."),
     "address": ("Your call", "Low confidence. The website alone cannot settle it."),
@@ -52,6 +53,7 @@ form { margin:0 } .act { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap 
 button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:6px; padding:7px 16px; cursor:pointer }
 button.go { background:var(--go); border-color:var(--go); color:#fff } button.no { color:var(--no); border-color:var(--no) }
 button:disabled { opacity:.45; cursor:not-allowed } input { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; flex:1; min-width:180px }
+.wide { flex-basis:100%; font-size:14px } .wide input { min-width:0; flex:none }
 .msg { padding:10px 14px; border-radius:6px; margin:14px 0; background:#dcefe6 } .err { background:#f9e1dd } .note { background:#fbf3dc }
 """
 
@@ -76,7 +78,7 @@ def render_change(op, names):
 
 def render_account(account):
     facts = (f"{crm_link(account['id'], account['name'])} · {escape(account['parent'])} · {escape(account['status'])} · "
-             f"revenue ${account['revenue']:,} · open AR ${account['ar']:,}")
+             f"revenue ${account['revenue']:,.0f} · open AR ${account['ar']:,.0f}")
     if not account["evidence"]:
         return f"<p>{facts}</p>"
     rows = "".join(
@@ -84,6 +86,14 @@ def render_account(account):
         f"<td class=\"{'yes' if e['ok'] else 'diff'}\">{'agrees' if e['ok'] else 'differs'}</td></tr>"
         for e in account["evidence"])
     return (f'<p>{facts}</p><div class="scroll"><table><tr><th></th><th>Website</th><th>CRM</th><th></th></tr>{rows}</table></div>')
+
+
+def new_parent(proposal, names):
+    """The parent a facility would sit under after this change, or "" if the parent stays."""
+    for op in proposal["ops"]:
+        if "parent_id" in op["fields"]:
+            return names.get(op["fields"]["parent_id"], "the new parent").replace(" (Parent Account)", "")
+    return ""
 
 
 def render_card(row, names, by_id):
@@ -103,16 +113,19 @@ def render_card(row, names, by_id):
     if row["message"]:
         out.append(f'<div class="msg {"err" if row["status"] == "failed" else ""}">{escape(row["message"])}</div>')
     if row["reason"]:
-        out.append(f'<p>Reason: {escape(row["reason"])}</p>')
+        out.append(f'<p>Reviewer note: {escape(row["reason"])}</p>')
     if row["status"] in ("pending", "failed"):
         if blocked:
             out.append(f'<div class="msg note">Approve "{escape(needs["body"]["title"])}" first. '
                        "This one points to that account.</div>")
+        parent = new_parent(p, names)
+        confirm = (f'<label class="wide"><input type="checkbox" name="confirmed" value="{escape(parent)}"> '
+                   f"I checked that this belongs under {escape(parent)} (optional)</label>") if parent else ""
         out.append(f'<form class="act" method="post" action="/decide"><input type="hidden" name="key" value="{FORM_KEY}">'
                    f'<input type="hidden" name="id" value="{p["id"]}">'
                    f'<button class="go" name="do" value="approve" {"disabled" if blocked else ""}>Approve and write</button>'
-                   '<input name="reason" aria-label="Reason" placeholder="Reason (optional)">'
-                   '<button class="no" name="do" value="reject">Reject</button></form>')
+                   '<input name="reason" aria-label="Purpose or reason" placeholder="Purpose or reason (optional)">'
+                   '<button class="no" name="do" value="reject">Reject</button>' + confirm + "</form>")
     else:
         out.append(f'<p class="mute">Decided {escape(row["decided_at"])}</p>')
     return "".join(out) + "</div>"
@@ -149,8 +162,8 @@ def render_page(store, tab, done_id):
         table = "".join(
             f'<tr><td><a href="{escape(m["url"])}" target="_blank" rel="noreferrer">{escape(m["location"])}</a></td>'
             f'<td>{crm_link(m["account_id"], m["account"]) if m["account_id"] else "none"}</td>'
-            f'<td>{escape(m["result"])}</td></tr>' for m in groups["matches"])
-        body.append('<div class="card scroll"><table><tr><th>Website</th><th>CRM account at last run</th><th>Result</th></tr>'
+            f'<td>{escape(m["result"])}</td><td>{escape(", ".join(m.get("differences", [])) or "none")}</td></tr>' for m in groups["matches"])
+        body.append('<div class="card scroll"><table><tr><th>Website</th><th>CRM account at last run</th><th>Result</th><th>Parent, name, address or care that differs</th></tr>'
                     f"{table}</table></div>")
     else:
         for kind, (heading, about) in KINDS.items():
@@ -219,7 +232,10 @@ class Handler(BaseHTTPRequestHandler):
             store, crm = Store(config.DB_PATH), Crm(config.BASE_URL, config.TOKEN)
             try:
                 if self.path == "/decide":
-                    decide(store, crm, form.get("id", ""), form.get("do", ""), form.get("reason", ""))
+                    note = form.get("reason", "").strip()
+                    if form.get("confirmed"):
+                        note = f"{note} [Reviewer checked the parent: {form['confirmed']}]".strip()
+                    decide(store, crm, form.get("id", ""), form.get("do", ""), note)
                     return self._send(303, location=f"/?done={quote(form.get('id', ''))}")
                 if self.path == "/run":
                     run.run(store, crm, config.BASE_URL)

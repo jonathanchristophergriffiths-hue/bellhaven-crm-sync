@@ -13,7 +13,7 @@ from collections import defaultdict
 from . import normalize as norm
 
 # Fields compared again right before writing. If any changed, the write is refused.
-WATCHED = ["name", "parent_id", "billing_street", "billing_city", "billing_zip", "status",
+WATCHED = ["name", "parent_id", "care_type", "billing_street", "billing_city", "billing_zip", "status",
            "lifetime_revenue", "outstanding_ar", "chow_current_account", "duplicate_of_account"]
 
 
@@ -22,7 +22,12 @@ def money(account, field):
 
 
 def billing_locked(account):
-    """The billing SOP: revenue history AND open AR means the parent must not change."""
+    """The billing SOP, in one place.
+
+    True:  revenue history AND open AR. Never change the parent. Leave the account as it is,
+           create a new one under the correct parent, and link the old one to it (CHOW).
+    False: no revenue history, or no open AR. Move the existing account directly.
+    """
     return money(account, "lifetime_revenue") > 0 and money(account, "outstanding_ar") > 0
 
 
@@ -58,7 +63,7 @@ def is_match(s, account):
 def evidence(location, account, contacts):
     s = signals(location, account, contacts)
     people = ", ".join(f"{c['name']} ({c['title']})" for c in contacts) or "no contacts"
-    care = [norm.CARE_TYPES.get(c, c) for c in location["care"]]
+    care = norm.care(location["care"])
     row = lambda label, site, crm, ok: {"label": label, "site": site, "crm": crm, "ok": ok}
     return [
         row("Name", location["name"], account["name"], s["name"]),
@@ -86,7 +91,7 @@ def _proposal(kind, title, why, confidence, ops, key, accounts=(), location=None
         "source_url": location["url"] if location else "",
         "accounts": [{
             "id": a["account_id"], "name": a["name"], "parent": a["parent_name"] or "(none)",
-            "status": a["status"], "revenue": a["lifetime_revenue"], "ar": a["outstanding_ar"],
+            "status": a["status"], "revenue": money(a, "lifetime_revenue"), "ar": money(a, "outstanding_ar"),
             "evidence": evidence(location, a, contacts.get(a["account_id"], [])) if location else [],
         } for a in accounts],
     }
@@ -102,7 +107,7 @@ def _patch(account, changes, note=""):
 
 
 def _create(location, parent, note):
-    care = [norm.CARE_TYPES.get(c, c) for c in location["care"]]
+    care = norm.care(location["care"])
     return {"action": "create", "fields": {
         "name": location["name"], "parent_id": parent["account_id"],
         "billing_street": location["street"], "billing_city": location["city"],
@@ -164,8 +169,8 @@ def _propose_fix(location, account, parent, contacts, tied):
         changes["parent_id"] = parent["account_id"]
         was = account["parent_name"] or "no parent"
         why.append(f"The website lists this community under Bellhaven, but the CRM has {was}.")
-        why.append(f"Billing SOP check: revenue ${account['lifetime_revenue']:,}, open AR "
-                   f"${account['outstanding_ar']:,}. Not both above zero, so the account can be moved directly.")
+        why.append(f"Billing SOP check: revenue ${money(account, 'lifetime_revenue'):,.0f}, open AR "
+                   f"${money(account, 'outstanding_ar'):,.0f}. Not both above zero, so the account can be moved directly.")
         notes.append(f"Moved to Bellhaven from {was}.")
     if norm.name(account["name"]) != norm.name(location["name"]):
         changes["name"] = location["name"]
@@ -175,12 +180,25 @@ def _propose_fix(location, account, parent, contacts, tied):
         changes["billing_zip"] = location["zip"]
         why.append(f"Zip is {account['billing_zip']} in the CRM and {location['zip']} on the website.")
         notes.append(f"Zip corrected from {account['billing_zip']}.")
+    if norm.street(account["billing_street"]) != norm.street(location["street"]) \
+            and not norm.is_po_box(account["billing_street"]):
+        changes["billing_street"] = location["street"]
+        why.append(f"Street is \"{account['billing_street']}\" in the CRM and \"{location['street']}\" on the website.")
+    if norm.place(account["billing_city"], account["billing_state"]) != norm.place(location["city"], location["state"]):
+        changes["billing_city"] = location["city"]
+        why.append(f"City is {account['billing_city']} in the CRM and {location['city']} on the website.")
+    care = norm.care(location["care"])
+    if account["care_type"] not in care:
+        changes["care_type"] = care[0]
+        why.append(f"Care type is {account['care_type'] or 'blank'} in the CRM and {', '.join(care)} on the website.")
     if tied:
         why.append("The duplicates here are equally good, so this pick is a tie-break: "
                    "any of them could be the one to keep.")
     if changes:
-        kind = "reparent" if "parent_id" in changes else "rename" if "name" in changes else "fix_zip"
-        verb = {"reparent": "Move to Bellhaven", "rename": "Rename", "fix_zip": "Fix zip"}[kind]
+        kind = "reparent" if "parent_id" in changes else "rename" if "name" in changes \
+            else "fix_zip" if "billing_zip" in changes else "fix_details"
+        verb = {"reparent": "Move to Bellhaven", "rename": "Rename", "fix_zip": "Fix zip",
+                "fix_details": "Fix details"}[kind]
         out.append(_proposal(
             kind, f"{verb}: {account['name']}" + (f" → {location['name']}" if "name" in changes else ""),
             why, "Medium" if tied else "High", [_patch(account, changes, " ".join(notes))],
@@ -200,7 +218,7 @@ def _propose_chow(location, account, parent, contacts):
     return _proposal(
         "chow", f"Change of ownership: {account['name']}",
         [f"The website lists this community under Bellhaven, but the CRM has {account['parent_name'] or 'no parent'}.",
-         f"Billing SOP applies: revenue ${account['lifetime_revenue']:,} and open AR ${account['outstanding_ar']:,}.",
+         f"Billing SOP applies: revenue ${money(account, 'lifetime_revenue'):,.0f} and open AR ${money(account, 'outstanding_ar'):,.0f}.",
          "The old account keeps its parent and billing history. A new account is created under Bellhaven, "
          "and the old one points to it through chow_current_account."],
         "High",
@@ -211,7 +229,7 @@ def _propose_chow(location, account, parent, contacts):
 
 def _propose_extra(location, extra, keeper, parent, contacts, depends_on):
     """A second account at the same building as the surviving account."""
-    if billing_locked(extra) and extra["parent_id"] != keeper["parent_id"]:
+    if billing_locked(extra) and extra["parent_id"] != parent["account_id"]:
         return _proposal(
             "chow_link", f"Link old account to current one: {extra['name']}",
             ["Same building as the Bellhaven account, with revenue and open AR, so it is preserved untouched."],
@@ -255,8 +273,8 @@ def _propose_departed(account, accounts):
         return _proposal(
             "chow_link", f"Sold: {account['name']} → {successor['name']}",
             [gone, sold,
-             f"Billing SOP applies: revenue ${account['lifetime_revenue']:,} and open AR "
-             f"${account['outstanding_ar']:,}. The old account keeps its parent.",
+             f"Billing SOP applies: revenue ${money(account, 'lifetime_revenue'):,.0f} and open AR "
+             f"${money(account, 'outstanding_ar'):,.0f}. The old account keeps its parent.",
              "The new owner's account already exists, so it is linked instead of creating another duplicate."],
             "High", [_patch(account, {"chow_current_account": successor["account_id"]})],
             [account["account_id"], successor["account_id"]], [account, successor])
@@ -283,17 +301,20 @@ def build(locations, accounts, contact_rows, parent_name):
     proposals, matches, warnings, used = [], [], [], {}
 
     for location in locations:
+        if norm.parent(location["parent"]) != norm.parent(parent_name):
+            raise ValueError(f"{location['name']} is listed under {location['parent']!r}, not {parent_name!r}.")
         found = [a for a in open_accounts
                  if is_match(signals(location, a, contacts[a["account_id"]]), a)]
         for a in found:
             if a["account_id"] in used:
-                warnings.append(f"{a['name']} matched both {used[a['account_id']]} and {location['name']}.")
+                raise ValueError(f"{a['name']} ({a['account_id']}) matches both {used[a['account_id']]} and "
+                                 f"{location['name']}. Fix the data first so they are not mixed up.")
             used[a["account_id"]] = location["name"]
 
         if not found:
             proposals.append(_propose_create(location, facilities, parent, contacts))
             matches.append({"location": location["name"], "url": location["url"], "account_id": "",
-                            "account": "", "result": "No CRM account"})
+                            "account": "", "differences": [], "result": "No CRM account"})
             continue
 
         movable = [a for a in found if a["parent_id"] == parent["account_id"] or not billing_locked(a)]
@@ -323,7 +344,8 @@ def build(locations, accounts, contact_rows, parent_name):
                                 "is proposed now. The rest are linked on the run after it is approved.")
             result = "Change of ownership"
         matches.append({"location": location["name"], "url": location["url"],
-                        "account_id": keeper["account_id"], "account": keeper["name"], "result": result})
+                        "account_id": keeper["account_id"], "account": keeper["name"],
+                        "differences": norm.differences(location, keeper), "result": result})
 
     for account in open_accounts:
         if account["parent_id"] == parent["account_id"] and account["account_id"] not in used \

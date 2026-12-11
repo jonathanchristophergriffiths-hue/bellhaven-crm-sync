@@ -46,6 +46,12 @@ def _update(crm, op, fields):
         raise Refused("Billing SOP: this account has revenue and open AR, so its parent cannot change.")
     crm.update(op["account_id"], fields)
     _verify(crm, op["account_id"], fields)
+    # Nothing else may move. This is how a change of ownership leaves the old account as it was.
+    after = crm.get(op["account_id"])
+    touched = [f for f in current if f not in fields and f not in ("updated_at", "parent_name")
+               and not _same(current[f], after.get(f))]
+    if touched:
+        raise Refused(f"The CRM also changed {', '.join(touched)} on {op['account_id']}. Check it by hand.")
 
 
 def _check(crm, op):
