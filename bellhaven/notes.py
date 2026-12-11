@@ -1,5 +1,5 @@
 """The How it works tab: the logic in plain words, kept beside the code that does it."""
-from . import ownership, rules, systems
+from . import ownership, rules
 
 SECTIONS = [
     ("What it does", [
@@ -22,7 +22,8 @@ SECTIONS = [
     ("SOP: not a current client, or the contact no longer works there", ownership.GONE_STEPS),
     ("SOP: current client, and the website and CRM name different parents", [
         "The app looks for a second detail besides the address: name, phone or administrator.",
-        "One or more agree: the owner is supported. Only the address agrees: check the owner first, if they are a current client.",
+        "One or more agree: the owner is checked. Only the address agrees: check the owner first if they are a current client, "
+        "otherwise it goes on the monthly recheck list.",
         *ownership.OWNER_STEPS,
     ]),
     ("SOP: current client, not on the website and no known owner", ownership.ARCHIVE_STEPS),
@@ -37,11 +38,6 @@ SECTIONS = [
         "Sort by percent, or show only the items where the parent and at least two of name, address and care match.",
         "Click Edit to fix a value first. Click Leave out for anything that should not be written.",
         "The parent cannot be typed over, because the billing rule decides it.",
-    ]),
-    ("Connected systems", [
-        systems.RULE,
-        "After each sync, the new CRM values are passed on and every log runs again.",
-        "Billing, marketing and support are modeled, because the sandbox does not include them.",
     ]),
     ("Billing rule", [
         "Revenue history and open AR above zero: the parent never changes. The old account stays as it is, "

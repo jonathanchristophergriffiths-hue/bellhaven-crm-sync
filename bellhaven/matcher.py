@@ -173,8 +173,8 @@ def _why_kept(location, extra, keeper, parent, contacts):
     rank = _rank(location, contacts, parent)
     for label, kept, lost in zip(labels, rank(keeper), rank(extra)):
         if kept != lost:
-            return f"Kept because {label}."
-    return "The two are equally good, so the lowest account id was kept as a tie-break."
+            return f"That one is kept because {label}."
+    return "Tie-break: both were equally good, so the lowest id is kept."
 
 
 def _short(parent_name):
@@ -188,10 +188,9 @@ def _place_key(location):
 def _propose_create(location, accounts, parent, contacts):
     near = [a for a in accounts if norm.name(a["name"]) == norm.name(location["name"])
             or norm.place(a["billing_city"], a["billing_state"]) == norm.place(location["city"], location["state"])]
-    why = ["No CRM account has this street address, and no account with this name is in this city."]
+    why = ["Not in the CRM: no account at this address, and none with this name in this city."]
     for a in near:
-        why.append(f"Looked at and ruled out: {a['name']}, {a['billing_street']}, {a['billing_city']}, "
-                   f"{a['billing_state']} ({a['parent_name'] or 'no parent'}). Different building.")
+        why.append(f"Ruled out: {a['name']} in {a['billing_city']}, {a['billing_state']}. Different building.")
     return _proposal(
         "create", f"Create {location['name']}", why, "Medium" if near else "High",
         [_create(location, parent, f"Created from the Bellhaven website: {location['url']}")],
@@ -222,7 +221,7 @@ def _propose_fix(location, account, parent, contacts, tied, moved=False):
     if account["parent_id"] != parent["account_id"]:
         changes["parent_id"] = parent["account_id"]
         was = account["parent_name"] or "no parent"
-        why.append("Billing rule: revenue and open AR are not both above zero, so the account can move.")
+        why.append("Billing rule: not both revenue and open AR, so it can move.")
         notes.append(f"Moved to Bellhaven from {was}.")
     if norm.name(account["name"]) != norm.name(location["name"]):
         changes["name"] = location["name"]
@@ -239,12 +238,13 @@ def _propose_fix(location, account, parent, contacts, tied, moved=False):
     if account["care_type"] not in care:
         changes["care_type"] = care[0]
     if tied:
-        why.append("The duplicates here are equally good, so this pick is a tie-break: "
-                   "any of them could be the one to keep.")
+        why.append("Tie-break: the duplicates were equally good.")
     if changes:
         kind = "reparent" if "parent_id" in changes else "rename" if "name" in changes \
             else "fix_zip" if "billing_zip" in changes and "billing_street" not in changes else "fix_details"
         owner = _owner(location, account, contacts) if "parent_id" in changes else None
+        if owner and not owner["verified"]:
+            notes.append(ownership.RECHECK)  # the light queue: easy to find in the CRM later
         verb = {"reparent": "Move to Bellhaven", "rename": "Rename", "fix_zip": "Fix zip",
                 "fix_details": "Fix details"}[kind]
         out.append(_proposal(
@@ -267,8 +267,7 @@ def _propose_fix(location, account, parent, contacts, tied, moved=False):
 def _propose_chow(location, account, parent, contacts):
     return _proposal(
         "chow", f"Change of ownership: {account['name']}",
-        ["Billing rule: it has revenue and open AR, so the old account stays as it is. "
-         "A new one is created under Bellhaven, and the old one links to it."],
+        ["Billing rule: revenue and open AR, so the old account stays and links to a new one under Bellhaven."],
         "High",
         [_create(location, parent, f"Change of ownership. Billing history stays on {account['account_id']}."),
          _patch(account, {"chow_current_account": "$NEW_ID"})],
@@ -293,8 +292,7 @@ def _propose_extra(location, extra, keeper, parent, contacts, depends_on):
             [extra["account_id"], keeper["account_id"]], [extra, keeper], location, contacts, depends_on)
     return _proposal(
         "duplicate", f"Duplicate: {extra['name']} ({_short(extra['parent_name'])})",
-        [f"Same building as {keeper['name']} ({keeper['account_id']}), which is the account to keep.",
-         _why_kept(location, extra, keeper, parent, contacts)],
+        [f"Same building as {keeper['name']}. {_why_kept(location, extra, keeper, parent, contacts)}"],
         "Medium" if depends_on else "High",
         [_patch(extra, {"duplicate_of_account": keeper["account_id"], "status": "Inactive"},
                 f"Duplicate of {keeper['account_id']} (same building).")],
@@ -308,14 +306,13 @@ def _propose_departed(account, accounts, contacts):
                       and norm.street(a["billing_street"]) == norm.street(account["billing_street"])
                       and a["billing_state"] == account["billing_state"]
                       and norm.zip5(a["billing_zip"]) == norm.zip5(account["billing_zip"])), None)
-    gone = "It is under Bellhaven in the CRM, but the website does not list it."
     client = ownership.current_client(account)
     if successor is None:
         same_phone = [a["name"] for a in accounts if a is not account and norm.phone(account["phone"])
                       and norm.phone(a["phone"]) == norm.phone(account["phone"])]
         return _proposal(
             "review", f"No longer on the website: {account['name']}",
-            [gone] + ([f"Its phone is also on {', '.join(same_phone)}. Check there first."] if same_phone else []),
+            ([f"Its phone is also on {', '.join(same_phone)}. Check there first."] if same_phone else []),
             "Medium", [_patch(account, {"status": "Needs Review"},
                               "Not listed on the Bellhaven website. " + (
                                   "Call to confirm the address, phone and owner." if client
@@ -329,17 +326,16 @@ def _propose_departed(account, accounts, contacts):
                                   "care": [successor["care_type"]]}, account)
     same = {v: v not in different for v in veracity.WEIGHTS}
     same["phone"] = norm.phone(successor["phone"]) == norm.phone(account["phone"])
-    sold = f"{successor['name']} ({successor['parent_name']}) is an active account at the same address."
+    sold = f"Sold: {successor['name']} ({_short(successor['parent_name'])}) is active at this address."
     if billing_locked(account):
         return _proposal(
             "chow_link", f"Sold: {account['name']} → {successor['name']}",
-            [gone, sold,
-             "Billing rule: it has revenue and open AR, so it keeps its parent and links to the new owner's account."],
+            [sold, "Billing rule: revenue and open AR, so it keeps its parent and links to that account."],
             "High", [_patch(account, {"chow_current_account": successor["account_id"]})],
             [account["account_id"], successor["account_id"]], [account, successor], agrees=same)
     return _proposal(
         "duplicate", f"Sold: {account['name']} → {successor['name']}",
-        [gone, sold, "No open AR to protect, so this copy can be closed in favor of the new owner's account."],
+        [sold, "No open AR, so this copy is closed in favor of that account."],
         "High", [_patch(account, {"duplicate_of_account": successor["account_id"], "status": "Inactive"},
                         f"Facility is now {successor['account_id']} under {successor['parent_name']}.")],
         [account["account_id"], successor["account_id"]], [account, successor], agrees=same)

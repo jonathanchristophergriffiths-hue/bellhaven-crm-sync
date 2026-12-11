@@ -5,10 +5,11 @@ is no longer on the website. This sandbox has no created date or last-used date,
 revenue stands for past use, and open AR and contacts stand for use now.
 """
 
+RECHECK = "Owner backed only by the website. Recheck at the monthly review."
 GONE_STEPS = [  # not a current client, or the contact no longer works there
-    "Do not look into it. No calls, and nothing goes to billing.",
-    "Change only what you already know, such as what the website shows. Leave the rest as it is.",
-    "The one exception is open AR. That always goes to billing.",
+    "No calls and no billing time now. Change only what you know, such as what the website shows.",
+    "It goes on the monthly recheck list instead: Needs Review accounts, and notes that say Recheck.",
+    "Open AR always goes to billing.",
 ]
 OWNER_STEPS = [
     "Look at when the account was created and who its parent was then. In Salesforce that is Created Date and Account History.",
@@ -23,7 +24,7 @@ ARCHIVE_STEPS = [
     "Call and ask if their address or phone changed.",
     "If they left, click Edit and set Status to Archive. The name, parent and history stay, so they can be found if they come back.",
     "If a new owner turns up, link this account to theirs. The billing rule decides how.",
-    "Never archive an account with open AR. Send it to billing first.",
+    "Open AR always goes to billing before anything is archived.",
 ]
 
 
@@ -45,12 +46,11 @@ def check(account, people, signals=None):
     # Nobody spends time on an account that is not a current client, unless it still owes money.
     steps = "gone" if not current_client(account) and owed <= 0 else "archive" if signals is None else "owner"
     if signals is None:
-        verdict = "Owner not found: no other account has its address"
+        verdict = "Owner not found"
     elif verified:
-        verdict = f"Owner supported: the {' and '.join([', '.join(proof[:-1]), proof[-1]])} agree with the Bellhaven website."
+        verdict = f"Owner checked: {' and '.join([', '.join(proof[:-1]), proof[-1]])} match the website"
     else:
-        only = f"nly the {proof[0] if proof else 'city'} agrees with the website."
-        verdict = f"O{only}" if steps == "gone" else f"Check the owner first: o{only}"
+        verdict = f"Owner backed only by the {proof[0] if proof else 'city'}"
     return {"verified": verified, "verdict": verdict, "steps": steps, "rows": [
         ["In the past", f"${revenue:,.0f} revenue" if revenue else "No revenue, so it was never billed"],
         ["Now", f"${owed:,.0f} open AR. Contacts: {names}"],

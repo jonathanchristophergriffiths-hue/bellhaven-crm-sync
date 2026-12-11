@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from bellhaven import app, config, executor, matcher, normalize, notes, ownership, rules, run, scraper, sync, systems, veracity
+from bellhaven import app, config, executor, matcher, normalize, notes, ownership, rules, run, scraper, sync, veracity
 from bellhaven.store import Store
 
 DATA = Path(__file__).parent / "fixtures"
@@ -347,57 +347,6 @@ def test_page_escapes_typed_values(store, crm):
     assert "<script>x" not in app.render_page(store, typed={row["id"]: {"name": '"><script>x'}})
 
 
-# ---------- connected systems ----------
-
-def test_each_log_names_the_account_and_field(store, crm):
-    systems.copy_to_all(store, crm.accounts())
-    crm.rows[WOOSTER]["phone"] = "(555) 000-0000"
-    for system in systems.DOWNSTREAM:
-        systems.run_log(store, crm, "x", system)
-    logs = store.load_logs()
-    assert len(logs["support"]["problems"]) == 1 and "phone" in logs["support"]["problems"][0]
-    assert logs["billing"]["problems"] == [] == logs["marketing"]["problems"]  # they do not hold the phone
-    systems.copy_to(store, "support", crm.accounts())
-    systems.run_log(store, crm, "x", "support")
-    assert store.load_logs()["support"]["problems"] == []
-
-
-def test_crm_log_finds_a_value_that_changed_back(store, crm):
-    go(store, crm)
-    push_all(store, crm)
-    systems.run_log(store, crm, "x", "crm")
-    assert store.load_logs()["crm"]["problems"] == []
-    crm.rows["0013NUZQHQUEZ8DXEG"]["name"] = "Chesterton Senior Commons"
-    systems.run_log(store, crm, "x", "crm")
-    assert "name was written as" in store.load_logs()["crm"]["problems"][0]
-
-
-def test_new_account_missing_downstream_is_reported(store, crm):
-    go(store, crm)
-    systems.copy_to_all(store, crm.accounts())
-    push(store, crm, about(store, "Create Bellhaven of Batavia")["id"])
-    assert any("has not arrived here" in p for p in systems.compare_copy(store, "billing", crm.accounts()))
-
-
-def test_stage_logs_find_their_own_errors(store, crm):
-    go(store, crm)
-    site = lambda _: (load("locations")[:30], [])
-    systems.run_log(store, crm, "x", "scraper", scrape=site)
-    crm.rows[TIFFIN]["parent_id"] = "gone"
-    systems.run_log(store, crm, "x", "billing")
-    logs = store.load_logs()
-    assert "30 communities" in logs["scraper"]["problems"][0]
-    assert "no parent account" in logs["billing"]["problems"][0]
-
-
-def test_refused_write_shows_in_the_crm_log(store, crm):
-    go(store, crm)
-    crm.fail_updates = True
-    push(store, crm, about(store, "Lima")["id"])
-    systems.run_log(store, crm, "x", "crm")
-    assert "offline" in store.load_logs()["crm"]["problems"][0]
-
-
 COLDWATER = "0016PVXH4B25HWR7QE"
 
 
@@ -512,9 +461,16 @@ def test_a_view_sends_only_what_it_shows(store, crm):
 def test_check_now_runs_the_daily_job_without_writing(store, crm, monkeypatch):
     real = run.run
     monkeypatch.setattr(app.run, "run", lambda s, c, url: real(s, c, url, scrape=lambda _: (load("locations"), [])))
-    monkeypatch.setattr(app, "schedule_line", lambda: "Runs daily.")
+    monkeypatch.setattr(app, "job_status", lambda: "Runs daily.")
     sent = {}
     handler = type("H", (), {"path": "/check", "_send": lambda self, status, body="", location=None: sent.update(body=body)})()
     app.Handler._act(handler, store, crm, {}, {})
     assert "Checked 35 communities. 25 new" in sent["body"] and crm.writes == 0
     assert 'action="/check"' in sent["body"] and "Runs daily." in sent["body"]
+
+
+def test_owner_backed_only_by_the_website_goes_on_the_recheck_list(store, crm):
+    go(store, crm)
+    kettering = about(store, "Move to Bellhaven: Kettering")["body"]
+    assert not kettering["owner"]["verified"]
+    assert any(ownership.RECHECK in op["fields"].get("note", "") for op in kettering["ops"])

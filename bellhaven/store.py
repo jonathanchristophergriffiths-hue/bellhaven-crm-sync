@@ -15,8 +15,6 @@ CREATE TABLE IF NOT EXISTS proposals (
     decided_at TEXT NOT NULL DEFAULT '',
     edits TEXT NOT NULL DEFAULT '{}'   -- values typed in by hand, kept across daily runs
 );
-CREATE TABLE IF NOT EXISTS copies (system TEXT PRIMARY KEY, body TEXT NOT NULL);  -- modeled downstream tools
-CREATE TABLE IF NOT EXISTS logs (system TEXT PRIMARY KEY, at TEXT NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY, at TEXT NOT NULL, summary TEXT NOT NULL
 );
@@ -97,21 +95,6 @@ class Store:
         with self.db:
             return self.db.execute("INSERT OR IGNORE INTO proposals (id, status, body, first_seen) "
                                    "VALUES (?, 'pending', ?, ?)", (proposal["id"], json.dumps(proposal), now())).rowcount == 1
-
-    def save_copy(self, system, accounts):
-        with self.db:
-            self.db.execute("INSERT OR REPLACE INTO copies VALUES (?, ?)", (system, json.dumps(accounts)))
-
-    def load_copy(self, system):
-        row = self.db.execute("SELECT body FROM copies WHERE system = ?", (system,)).fetchone()
-        return json.loads(row["body"]) if row else {}
-
-    def save_log(self, system, log):
-        with self.db:
-            self.db.execute("INSERT OR REPLACE INTO logs VALUES (?, ?, ?)", (system, now(), json.dumps(log)))
-
-    def load_logs(self):
-        return {r["system"]: {"at": r["at"], **json.loads(r["body"])} for r in self.db.execute("SELECT * FROM logs")}
 
     def log_run(self, summary):
         with self.db:

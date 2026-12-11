@@ -31,7 +31,7 @@ Tests: `pip install pytest`, then `python -m pytest`. They use a saved copy of t
 | `sync.py` | Typed values, and the order things are written |
 | `executor.py` | The only code that writes to the CRM |
 | `app.py` | The screen |
-| `systems.py`, `notes.py` | Connected systems, why it matters, how it works |
+| `notes.py` | Why it matters, how it works |
 | `static/` | The two diagrams on the Why it matters tab, from my side project |
 | `store.py` | Remembers every item and decision (SQLite) |
 | `.github/workflows/daily.yml` | Daily schedule on GitHub |
@@ -55,7 +55,7 @@ The sandbox has no created date, so that step points to Created Date and Account
 
 - **Moved:** the same name and at least two past details (address, phone, administrator or care) still match. The same account is updated instead of creating a second one. If they are a current client, the app says to call first.
 - **Left:** a Bellhaven account that is not on the website, with no new owner found. It becomes Needs Review, because missing from a website is not proof they left. A current client gets a call. Anyone else can be archived with Edit, which keeps the name and parent.
-- **No chasing:** if they are not a current client, or the contact no longer works there, nobody calls and nothing goes to billing. Only what is already known is changed. Open AR is the one exception.
+- **Light process:** if they are not a current client, or the contact no longer works there, nobody calls and nothing goes to billing now. Only what is already known is changed. So ownership is not left wrong forever, these go on a monthly recheck list: Needs Review accounts, and notes that say "Recheck". Open AR always goes to billing.
 - **Current client** means active, with revenue or open AR. The sandbox has no better sign.
 
 Accounts with no parent and no link to Bellhaven are listed but never changed.
@@ -95,16 +95,3 @@ There are two ways to run it. Both only read the CRM.
 - The billing rule is checked a second time at that moment.
 - After a write, the account is read back to confirm it saved and nothing else on it changed.
 - If the site looks broken or loses more than 20% of its locations, the run stops and lists nothing.
-
-## Connected systems
-
-Each stage has its own log in the Systems tab.
-
-| Stage | What its log checks | |
-|---|---|---|
-| 1. Scraper | Page errors, missing sections, change in community count | Real |
-| 2. Sync to CRM | Refused writes, API errors, read-back of every written value | Real |
-| 3. Billing / ERP | Accounts not arrived, values that differ, open AR with no owner | Modeled |
-| Marketing, support | Accounts not arrived, values that differ | Modeled |
-
-The modeled ones are copies kept on this computer, because the sandbox does not include those tools.

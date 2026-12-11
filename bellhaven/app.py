@@ -15,7 +15,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import config, notes, ownership, run, sync, systems, veracity
+from . import config, notes, ownership, run, sync, veracity
 from .crm import Crm, CrmError
 from .scraper import ScrapeError
 from .store import Store
@@ -30,7 +30,7 @@ KEY = f'<input type="hidden" name="key" value="{FORM_KEY}">'
 
 VIEWS = {"low": "Lowest percent first", "high": "Highest percent first", "match": "Parent + 2 details match"}
 
-TABS = {"pending": "To sync", "applied": "Synced", "rejected": "Left out", "systems": "Systems",
+TABS = {"pending": "To sync", "applied": "Synced", "rejected": "Left out",
         "why": "Why it matters", "notes": "How it works"}
 
 CSS = """
@@ -54,9 +54,7 @@ form { margin:0 } .act { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap 
 button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:6px; padding:7px 16px; cursor:pointer }
 button.go { background:var(--go); border-color:var(--go); color:#fff } button.no { color:var(--no); border-color:var(--no) }
 body { padding-bottom:120px }
-.flow { display:flex; align-items:center; gap:8px; flex-wrap:wrap } .arrow { font-size:26px; color:var(--mute) }
-.sys { border:2px solid var(--blue); border-radius:8px; padding:12px; width:178px; display:grid; gap:6px; background:#fff }
-.sys.modeled { border:2px dashed var(--mute) } .down { display:grid; gap:10px }
+.jobbar { display:flex; gap:10px; align-items:center; margin-left:auto; font-size:13px } .job { text-decoration:none; white-space:nowrap }
 .bar { position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:1px solid var(--line); z-index:3 }
 .bar button { width:100%; font-size:24px; font-weight:700; padding:18px; border-radius:10px; background:var(--go); border-color:var(--go); color:#fff }
 .pct { font-size:22px; font-weight:700; white-space:nowrap } .low { color:var(--no) } .mid { color:#8a5200 } .good { color:var(--go) }
@@ -195,21 +193,24 @@ WORKFLOW_RUNS = ("https://api.github.com/repos/jonathanchristophergriffiths-hue/
 _github = {"at": 0.0, "text": ""}
 
 
-def schedule_line():
-    """When the daily job runs, and GitHub's last run of it, read from GitHub's public API.
+def job_status():
+    """Proof the daily job runs: GitHub's last run of it, from GitHub's public API.
     Kept for five minutes so the page stays fast."""
     if time.time() - _github["at"] > 300:
         try:
             with urlopen(Request(WORKFLOW_RUNS, headers={"User-Agent": "bellhaven-crm-sync"}), timeout=4) as answer:
                 last = json.load(answer)["workflow_runs"][0]
-            how = "on schedule" if last["event"] == "schedule" else "started by hand"
-            _github["text"] = (f'Last GitHub run: {escape(last["conclusion"] or last["status"])}, {how}, '
-                               f'{escape(last["created_at"].replace("T", " ").rstrip("Z"))} UTC '
-                               f'(<a href="{escape(last["html_url"])}" target="_blank" rel="noreferrer">log</a>).')
+            ok = last["conclusion"] == "success"
+            when = last["created_at"][5:16].replace("T", " ")
+            how = "scheduled" if last["event"] == "schedule" else "by hand"
+            _github["text"] = (f'<a class="job {"good" if ok else "low"}" href="{escape(last["html_url"])}" target="_blank" '
+                               f'rel="noreferrer" title="Runs daily at 14:07 UTC on GitHub Actions. Click for the log.">'
+                               f'Daily job {"passed" if ok else escape(last["conclusion"] or last["status"])} '
+                               f'{escape(when)} UTC, {how}</a>')
         except (OSError, ValueError, KeyError, IndexError):
-            _github["text"] = "GitHub's last run could not be read."
+            _github["text"] = '<span class="job mute">Daily job status not available</span>'
         _github["at"] = time.time()
-    return f"Scheduled daily at 14:07 UTC on GitHub Actions. {_github['text']} A cron file for a server is in schedule/crontab."
+    return _github["text"]
 
 
 def waiting(rows, view="low"):
@@ -244,9 +245,6 @@ def render_page(store, tab="pending", extra="", message="", error="", typed=None
         body.append(f'<div class="msg err" role="alert">{escape(error)}</div>')
     if tab in groups:
         if tab == "pending" and last:
-            body.append(f'<form class="act" method="post" action="/check">{KEY}<span class="mute">Website last checked '
-                        f'{escape(last["at"])}: {last["locations"]} communities. {schedule_line()}</span>'
-                        '<button>Check now</button></form>')
             body += [f'<div class="msg note">{escape(w)}</div>' for w in last["warnings"]]
         shown = groups[tab]
         if tab == "pending":
@@ -266,7 +264,8 @@ def render_page(store, tab="pending", extra="", message="", error="", typed=None
         body.append(extra)
     return (f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
             f"<title>Bellhaven CRM sync</title><style>{CSS}</style><header><div class=\"in\"><h1>Bellhaven CRM sync</h1>"
-            f'<nav>{tabs}</nav></div></header><main class="in">{"".join(body)}</main>'
+            f'<nav>{tabs}</nav><form class="jobbar" method="post" action="/check">{KEY}{job_status()}'
+            f'<button title="Run the daily check now. It only reads.">Check now</button></form></div></header><main class="in">{"".join(body)}</main>'
             "<script>document.addEventListener('click', e => { if (!e.target.matches('.edit')) return;"
             "e.target.closest('.card').classList.add('editing'); const cells = e.target.closest('.card').querySelectorAll('td[inert]');"
             "cells.forEach(c => c.removeAttribute('inert')); e.target.disabled = true; e.target.textContent = 'Editing';"
@@ -303,16 +302,12 @@ def save_typed(store, typed):
 
 def sync_now(store, crm, ids):
     """Write the items, then check the website again so the list is current. Returns (message, error)."""
-    systems.copy_to_all(store, crm.accounts(), only_missing=True)  # what each tool held before this sync
     sync.sync(store, crm, ids)
     rows = [store.get(i) for i in dict.fromkeys(ids)]
     written = sum(bool(r) and r["status"] == "applied" for r in rows)
     failed = sum(bool(r) and r["status"] == "failed" for r in rows)
     error = f"{failed} could not be written. The reason is on each one." if failed else ""
     try:
-        systems.copy_to_all(store, crm.accounts())  # the CRM passes its values on to the other tools
-        for system in [s for s in systems.STAGES if s != "scraper"]:  # the run below reads the website
-            systems.run_log(store, crm, config.BASE_URL, system)
         run.run(store, crm, config.BASE_URL)
     except (ScrapeError, CrmError, ValueError) as problem:
         error = f"{error} The list could not be refreshed: {problem}".strip()
@@ -348,8 +343,6 @@ class Handler(BaseHTTPRequestHandler):
         store = Store(config.DB_PATH)
         try:
             extra = notes.page() if tab == "notes" else ""
-            if tab == "systems":
-                extra = systems.page(store, FORM_KEY)
             if tab == "why":
                 extra = notes.why_page()
             self._send(200, render_page(store, tab, extra, view=view))
@@ -401,16 +394,6 @@ class Handler(BaseHTTPRequestHandler):
             counts = summary["counts"]
             return self._send(200, render_page(store, message=f"Checked {summary['locations']} communities. "
                                                               f"{counts['new']} new, {counts['still_open']} still waiting."))
-        if self.path == "/log":
-            for system in systems.STAGES:
-                if form.get("system") in (system, "all"):
-                    systems.run_log(store, crm, config.BASE_URL, system)
-            return self._send(303, location="/?tab=systems")
-        if self.path == "/resend":
-            if form.get("system") in systems.DOWNSTREAM:
-                systems.copy_to(store, form["system"], crm.accounts())
-                systems.run_log(store, crm, config.BASE_URL, form["system"])
-            return self._send(303, location="/?tab=systems")
         return self._send(404, "Not found")
 
     def log_message(self, *args):
