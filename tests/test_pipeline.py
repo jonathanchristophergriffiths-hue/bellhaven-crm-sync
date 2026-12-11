@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from bellhaven import app, config, executor, matcher, normalize, run, scraper
+from bellhaven import app, config, contacts, executor, matcher, normalize, rules, run, scraper
 from bellhaven.store import Store
 
 DATA = Path(__file__).parent / "fixtures"
@@ -248,3 +248,77 @@ def test_locked_account_beside_a_movable_one_only_gets_the_link(store, crm):
                                  ("4850 NW Sylvania Ave", "4850 Northwest Sylvania Avenue")])
 def test_streets(a, b):
     assert normalize.street(a) == normalize.street(b)
+
+
+# ---------- field rules and customer updates ----------
+
+WOOSTER = "001W5G121A7SMRP58M"
+MOVE = {"account_id": WOOSTER, "told_by": "Ray Amato", "billing_street": "9 New Rd", "billing_city": "Wooster",
+        "billing_state": "oh", "billing_zip": "44691"}
+
+
+def test_address_cannot_change_without_its_zip(store, crm):
+    for missing in ("billing_zip", "billing_city", "billing_state"):
+        with pytest.raises(contacts.Invalid, match="needs its own"):
+            contacts.submit(store, crm, {**MOVE, missing: ""})
+    with pytest.raises(contacts.Invalid, match="follow the street"):
+        contacts.submit(store, crm, {"account_id": WOOSTER, "told_by": "Ray", "billing_zip": "44691"})
+    op = matcher._patch(crm.get(WOOSTER), {"billing_street": "9 New Rd"})
+    with pytest.raises(executor.Refused, match="needs its own"):
+        executor.apply(crm, store, {"id": "x", "ops": [op]})
+    assert crm.writes == 0
+
+
+@pytest.mark.parametrize("bad", [{"billing_zip": "446"}, {"billing_state": "Ohio"}, {"phone": "555"}, {"told_by": " "},
+                                 {"account_id": TIFFIN}, {"name": "New name"}])
+def test_bad_customer_updates_are_not_queued(store, crm, bad):
+    with pytest.raises(contacts.Invalid):
+        contacts.submit(store, crm, {**MOVE, **bad})
+    assert not store.all()
+
+
+def test_customer_update_waits_for_review_then_stays_on_the_account(store, crm):
+    go(store, crm)
+    update = contacts.submit(store, crm, {**MOVE, "phone": "330 555 0101"})
+    assert crm.writes == 0
+    go(store, crm)  # the daily run must not drop it
+    assert store.get(update)["status"] == "pending"
+    app.decide(store, crm, update, "approve", "")
+    saved = crm.get(WOOSTER)
+    assert (saved["billing_street"], saved["billing_zip"], saved["phone"]) == ("9 New Rd", "44691", "(330) 555-0101")
+    assert WOOSTER in store.confirmed()
+    # The website still has the old address. That is a question for the reviewer, not a second account.
+    go(store, crm)
+    assert not any("Create Bellhaven of Wooster" in r["body"]["title"] for r in store.all())
+    op = about(store, "Fix details: Bellhaven of Wooster")["body"]["ops"][0]
+    assert {"billing_street", "billing_city", "billing_state", "billing_zip"} <= set(op["fields"])
+
+
+def test_check_in_is_due_after_six_months():
+    account = {"updated_at": "2026-12-11 17:02:19Z"}
+    assert str(rules.check_in_due(account, None)) == "2027-06-11"
+    assert str(rules.check_in_due(account, "2027-01-01")) == "2027-07-02"
+
+
+def test_contact_page_escapes_input(store, crm):
+    html = contacts.page(store, crm, "k", {"told_by": '"><script>x'}, "<b>bad</b>")
+    assert "<script>" not in html and "<b>bad</b>" not in html
+
+
+def test_ready_means_parent_and_two_child_variables_match(store, crm):
+    go(store, crm)
+    ready = {r["body"]["accounts"][0]["name"] for r in store.all() if app.is_ready(r)}
+    assert ready == {"Riverbend Manor Care Center", "Sunny Acres Retirement Home", "Chesterton Senior Commons",
+                     "Bellhaven of Portsmouth"}
+
+
+def test_two_differences_are_not_ready(store, crm):
+    crm.rows["001CF3LDWVRGL09P4F"]["care_type"] = "Memory Care"  # Portsmouth: zip and care both differ
+    go(store, crm)
+    assert not app.is_ready(about(store, "Fix zip: Bellhaven of Portsmouth"))
+
+
+def test_the_daily_run_never_writes_ready_items(store, crm):
+    go(store, crm)
+    go(store, crm)
+    assert crm.writes == 0

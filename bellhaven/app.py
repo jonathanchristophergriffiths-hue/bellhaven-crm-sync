@@ -9,7 +9,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import config, executor, run
+from . import config, contacts, executor, notes, run
 from .crm import Crm, CrmError
 from .scraper import ScrapeError
 from .store import Store
@@ -19,6 +19,7 @@ FORM_KEY = secrets.token_hex(16)   # stops other websites from posting to this a
 WRITE_LOCK = threading.Lock()      # one decision at a time, so a double click cannot write twice
 
 KINDS = {  # kind: (heading, one-line explanation), in review order
+    "contact_update": ("Customer updates", "New address or phone, reported by the customer."),
     "chow": ("Change of ownership", "Revenue and open AR: keep the old account, create a new one, link them."),
     "chow_link": ("Change of ownership, account already exists", "Link the old account to the current one."),
     "reparent": ("Wrong parent", "Listed by Bellhaven, filed under someone else in the CRM."),
@@ -30,7 +31,7 @@ KINDS = {  # kind: (heading, one-line explanation), in review order
     "review": ("Needs a person to check", "Not enough proof to change ownership."),
     "address": ("Your call", "Low confidence. The website alone cannot settle it."),
 }
-TABS = {"pending": "To review", "applied": "Approved", "rejected": "Rejected", "matches": "All locations"}
+TABS = {"pending": "To review", "applied": "Approved", "rejected": "Rejected", "matches": "All locations", "contacts": "Contact details", "notes": "How it works"}
 
 CSS = """
 :root { --ink:#1d2730; --mute:#5d6b77; --line:#dce2e7; --bg:#f4f6f8; --go:#17694a; --no:#a33a2c; --blue:#20598c; }
@@ -53,6 +54,8 @@ form { margin:0 } .act { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap 
 button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:6px; padding:7px 16px; cursor:pointer }
 button.go { background:var(--go); border-color:var(--go); color:#fff } button.no { color:var(--no); border-color:var(--no) }
 button:disabled { opacity:.45; cursor:not-allowed } input { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; flex:1; min-width:180px }
+.field { display:block; margin:10px 0; max-width:440px } .field input,.field select { display:block; width:100%; margin-top:3px }
+select { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:#fff }
 .wide { flex-basis:100%; font-size:14px } .wide input { min-width:0; flex:none }
 .msg { padding:10px 14px; border-radius:6px; margin:14px 0; background:#dcefe6 } .err { background:#f9e1dd } .note { background:#fbf3dc }
 """
@@ -70,7 +73,7 @@ def render_change(op, names):
         if value in names:
             shown = f"{names[value]} ({value})"
         old = op.get("before", {}).get(field)
-        before = f'<span class="old">{escape(names.get(old, str(old)))}</span> → ' if old else ""
+        before = f'<span class="old">{escape(names.get(old, str(old)))}</span> → ' if old and old != value else ""
         rows.append(f"<tr><th>{escape(field)}</th><td>{before}{escape(str(shown))}</td></tr>")
     title = "Create a new account" if op["action"] == "create" else f"Update {crm_link(op['account_id'])}"
     return f'<div class="change"><b>{title}</b><div class="scroll"><table>{"".join(rows)}</table></div></div>'
@@ -131,7 +134,21 @@ def render_card(row, names, by_id):
     return "".join(out) + "</div>"
 
 
-def render_page(store, tab, done_id):
+def is_ready(row):
+    return row["status"] == "pending" and bool(row["body"].get("ready"))
+
+
+def render_ready(rows):
+    """Updates where the account is clearly right, approved together with one click."""
+    items = "".join(f'<li><a href="#{r["id"]}">{escape(r["body"]["title"])}</a></li>' for r in rows)
+    ids = "".join(f'<input type="hidden" name="id" value="{r["id"]}">' for r in rows)
+    return (f'<h2>Ready to update ({len(rows)})</h2><div class="mute">The parent and at least two of name, address and care '
+            f'already match.</div><div class="card"><ul>{items}</ul><form method="post" action="/approve-ready">'
+            f'<input type="hidden" name="key" value="{FORM_KEY}">{ids}'
+            f'<button class="go">Approve all {len(rows)} and write</button></form></div>')
+
+
+def render_page(store, tab, done_id, extra=""):
     rows, last = store.all(), store.last_run()
     by_id = {r["id"]: r for r in rows}
     groups = {"pending": [r for r in rows if r["status"] in ("pending", "failed")],
@@ -143,21 +160,27 @@ def render_page(store, tab, done_id):
         for op in r["body"]["ops"]:
             if "parent_id" in op["fields"]:
                 names.setdefault(op["fields"]["parent_id"], config.PARENT_NAME)
-    tabs = "".join(f'<a href="/?tab={t}" class="{"on" if t == tab else ""}">{label} ({len(groups[t])})</a>'
+    tabs = "".join(f'<a href="/?tab={t}" class="{"on" if t == tab else ""}">{label}'
+                   f'{f" ({len(groups[t])})" if t in groups else ""}</a>'
                    for t, label in TABS.items())
     body = []
     if done_id in by_id:
         r = by_id[done_id]
         ids = {op["account_id"] for op in r["body"]["ops"] if op["action"] == "update"} | {r["created_account"]}
         links = " · ".join(crm_link(i, f"Open {i} in the CRM") for i in sorted(ids) if i)
-        words = {"applied": "Approved", "rejected": "Rejected", "failed": "Not written"}.get(r["status"], "Open")
+        words = {"applied": "Approved", "rejected": "Rejected", "failed": "Not written"}.get(r["status"], "Waiting for review")
         body.append(f'<div class="msg {"err" if r["status"] == "failed" else ""}"><b>{words}: {escape(r["body"]["title"])}</b>'
                     f'<br>{escape(r["message"] or "Nothing was written to the CRM.")}<br>{links}</div>')
-    if last:
+    ready = [r for r in groups["pending"] if is_ready(r)]
+    if tab in ("contacts", "notes"):
+        body.append(extra)
+    elif last:
         c = last["counts"]
         body.append(f'<p class="mute">Last run {escape(last["at"])}: {last["locations"]} communities on the website, '
                     f'{c["new"]} new proposals, {c["already_decided"]} already decided and skipped.</p>')
         body += [f'<div class="msg note">{escape(w)}</div>' for w in last["warnings"]]
+    if tab == "pending" and ready:
+        body.append(render_ready(ready))
     if tab == "matches":
         table = "".join(
             f'<tr><td><a href="{escape(m["url"])}" target="_blank" rel="noreferrer">{escape(m["location"])}</a></td>'
@@ -165,7 +188,7 @@ def render_page(store, tab, done_id):
             f'<td>{escape(m["result"])}</td><td>{escape(", ".join(m.get("differences", [])) or "none")}</td></tr>' for m in groups["matches"])
         body.append('<div class="card scroll"><table><tr><th>Website</th><th>CRM account at last run</th><th>Result</th><th>Parent, name, address or care that differs</th></tr>'
                     f"{table}</table></div>")
-    else:
+    elif tab in groups:
         for kind, (heading, about) in KINDS.items():
             found = [r for r in groups[tab] if r["body"]["kind"] == kind]
             if found:
@@ -196,6 +219,8 @@ def decide(store, crm, proposal_id, action, reason):
     try:
         message = executor.apply(crm, store, row["body"])
         store.decide(proposal_id, "applied", reason, message)
+        if row["body"]["kind"] == "contact_update":
+            store.confirm(row["body"]["ops"][0]["account_id"])
     except (executor.Refused, CrmError) as error:
         store.decide(proposal_id, "failed", reason, str(error))
 
@@ -219,13 +244,19 @@ class Handler(BaseHTTPRequestHandler):
         tab = query.get("tab", ["pending"])[0]
         store = Store(config.DB_PATH)
         try:
-            self._send(200, render_page(store, tab if tab in TABS else "pending", query.get("done", [""])[0]))
+            extra = notes.page() if tab == "notes" else ""
+            if tab == "contacts":
+                extra = contacts.page(store, Crm(config.BASE_URL, config.TOKEN), FORM_KEY)
+            self._send(200, render_page(store, tab if tab in TABS else "pending", query.get("done", [""])[0], extra))
+        except CrmError as error:
+            self._send(502, f"Could not read the CRM: {escape(str(error))}")
         finally:
             store.close()
 
     def do_POST(self):
         size = int(self.headers.get("Content-Length") or 0)
-        form = {k: v[0] for k, v in parse_qs(self.rfile.read(size).decode()).items()}
+        fields = parse_qs(self.rfile.read(size).decode())
+        form = {k: v[0] for k, v in fields.items()}
         if not hmac.compare_digest(form.get("key", "").encode(), FORM_KEY.encode()):
             return self._send(403, "This page is out of date. Go back and reload it.")
         with WRITE_LOCK:
@@ -237,6 +268,22 @@ class Handler(BaseHTTPRequestHandler):
                         note = f"{note} [Reviewer checked the parent: {form['confirmed']}]".strip()
                     decide(store, crm, form.get("id", ""), form.get("do", ""), note)
                     return self._send(303, location=f"/?done={quote(form.get('id', ''))}")
+                if self.path == "/approve-ready":
+                    for proposal_id in fields.get("id", []):  # only what was on the screen when they clicked
+                        row = store.get(proposal_id)
+                        if row and is_ready(row):
+                            decide(store, crm, proposal_id, "approve", "Approved with the ready group")
+                    return self._send(303, location="/?tab=applied")
+                if self.path == "/contact":
+                    try:
+                        proposal_id = contacts.submit(store, crm, form)
+                    except contacts.Invalid as error:
+                        page = contacts.page(store, crm, FORM_KEY, form, str(error))
+                        return self._send(400, render_page(store, "contacts", "", page))
+                    return self._send(303, location=f"/?done={proposal_id}")
+                if self.path == "/confirm":
+                    store.confirm(contacts.find(crm, form.get("account_id", ""))["account_id"])
+                    return self._send(303, location="/?tab=contacts")
                 if self.path == "/run":
                     run.run(store, crm, config.BASE_URL)
                     return self._send(303, location="/")

@@ -1,5 +1,6 @@
 """Write one approved proposal to the CRM. This is the only module that writes."""
 from . import normalize as norm
+from . import rules
 from .matcher import WATCHED, billing_locked
 
 
@@ -44,6 +45,8 @@ def _update(crm, op, fields):
     # Last line of defense for the billing SOP, whatever the proposal says.
     if "parent_id" in fields and billing_locked(current):
         raise Refused("Billing SOP: this account has revenue and open AR, so its parent cannot change.")
+    if rules.broken(fields):
+        raise Refused(rules.broken(fields))
     crm.update(op["account_id"], fields)
     _verify(crm, op["account_id"], fields)
     # Nothing else may move. This is how a change of ownership leaves the old account as it was.

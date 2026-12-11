@@ -2,18 +2,20 @@
 
 How a match is made, strongest first:
   1. Same building: same normalized street and state, plus the same zip or city.
-  2. Same name in the same city when the CRM street is blank or a PO box, or when
-     the phone or administrator also agrees.
-A shared name alone is never a match ("Amberly Manor" also exists in Colorado).
+  2. Same name in the same city. Streets and phones can change, so a difference there is
+     shown to the reviewer instead of creating a second account.
+A shared name in another city is never a match ("Amberly Manor" also exists in Colorado).
 """
 import hashlib
 import json
 from collections import defaultdict
+from datetime import date
 
 from . import normalize as norm
 
 # Fields compared again right before writing. If any changed, the write is refused.
-WATCHED = ["name", "parent_id", "care_type", "billing_street", "billing_city", "billing_zip", "status",
+WATCHED = ["name", "parent_id", "care_type", "phone", "billing_street", "billing_city", "billing_state",
+           "billing_zip", "status",
            "lifetime_revenue", "outstanding_ar", "chow_current_account", "duplicate_of_account"]
 
 
@@ -56,8 +58,9 @@ def signals(location, account, contacts):
 def is_match(s, account):
     if s["street"] and s["state"] and (s["zip"] or s["city"]):
         return True
-    no_street = not account["billing_street"] or norm.is_po_box(account["billing_street"])
-    return s["name"] and s["city"] and (no_street or s["phone"] or s["administrator"])
+    # A customer can change street and phone at once, so the same name in the same city is
+    # still that customer's account. The difference is shown to the reviewer.
+    return s["name"] and s["city"]
 
 
 def evidence(location, account, contacts):
@@ -80,14 +83,14 @@ def evidence(location, account, contacts):
 # ---------- building proposals ----------
 
 def _proposal(kind, title, why, confidence, ops, key, accounts=(), location=None,
-              contacts=None, depends_on=None, advice=""):
+              contacts=None, depends_on=None, advice="", ready=False):
     # The id comes from the decision itself, not from the evidence, so a decided
     # item keeps its id on every later run and is never proposed again.
     digest = hashlib.sha256(json.dumps([kind, *key]).encode()).hexdigest()[:16]
     contacts = contacts or {}
     return {
         "id": digest, "kind": kind, "title": title, "why": why, "confidence": confidence,
-        "advice": advice, "ops": ops, "depends_on": depends_on,
+        "advice": advice, "ready": ready, "ops": ops, "depends_on": depends_on,
         "source_url": location["url"] if location else "",
         "accounts": [{
             "id": a["account_id"], "name": a["name"], "parent": a["parent_name"] or "(none)",
@@ -162,6 +165,28 @@ def _propose_create(location, accounts, parent, contacts):
         _place_key(location), near, location, contacts)
 
 
+def ready_to_update(location, account):
+    """The parent matches and at least two of name, address and care do too."""
+    different = norm.differences(location, account)
+    return "parent" not in different and len(different) <= 1
+
+
+def _website_address(location):
+    """The whole address, because city, state and zip always follow the street (see rules.py)."""
+    return {"billing_street": location["street"], "billing_city": location["city"],
+            "billing_state": location["state"], "billing_zip": location["zip"]}
+
+
+def propose_contact_update(account, fields, told_by):
+    """A change the customer reported. It stays tied to the account id, whatever the new details are."""
+    today = date.today().isoformat()
+    return _proposal(
+        "contact_update", f"Customer update: {account['name']}",
+        [f"Reported by {told_by} on {today}.", "Address and phone can change often, so the customer's word is the source."],
+        "Medium", [_patch(account, fields, f"Contact details updated {today}, reported by {told_by}.")],
+        [account["account_id"], sorted(fields.items()), today], [account], ready=True)
+
+
 def _propose_fix(location, account, parent, contacts, tied):
     """Parent, name and zip fixes for the surviving account. Returns proposals."""
     out, changes, why, notes = [], {}, [], []
@@ -178,11 +203,12 @@ def _propose_fix(location, account, parent, contacts, tied):
         notes.append(f"Formerly {account['name']}.")
     if norm.zip5(account["billing_zip"]) != norm.zip5(location["zip"]):
         changes["billing_zip"] = location["zip"]
-        why.append(f"Zip is {account['billing_zip']} in the CRM and {location['zip']} on the website.")
+        why.append(f"Zip is {account['billing_zip']} in the CRM and {location['zip']} on the website. "
+                   "A zip always follows its address, so a mismatch is an error.")
         notes.append(f"Zip corrected from {account['billing_zip']}.")
     if norm.street(account["billing_street"]) != norm.street(location["street"]) \
             and not norm.is_po_box(account["billing_street"]):
-        changes["billing_street"] = location["street"]
+        changes.update(_website_address(location))
         why.append(f"Street is \"{account['billing_street']}\" in the CRM and \"{location['street']}\" on the website.")
     if norm.place(account["billing_city"], account["billing_state"]) != norm.place(location["city"], location["state"]):
         changes["billing_city"] = location["city"]
@@ -196,19 +222,20 @@ def _propose_fix(location, account, parent, contacts, tied):
                    "any of them could be the one to keep.")
     if changes:
         kind = "reparent" if "parent_id" in changes else "rename" if "name" in changes \
-            else "fix_zip" if "billing_zip" in changes else "fix_details"
+            else "fix_zip" if "billing_zip" in changes and "billing_street" not in changes else "fix_details"
         verb = {"reparent": "Move to Bellhaven", "rename": "Rename", "fix_zip": "Fix zip",
                 "fix_details": "Fix details"}[kind]
         out.append(_proposal(
             kind, f"{verb}: {account['name']}" + (f" → {location['name']}" if "name" in changes else ""),
             why, "Medium" if tied else "High", [_patch(account, changes, " ".join(notes))],
-            [account["account_id"], sorted(changes.items())], [account], location, contacts))
+            [account["account_id"], sorted(changes.items())], [account], location, contacts,
+            ready=ready_to_update(location, account)))
     if norm.is_po_box(account["billing_street"]):
         out.append(_proposal(
             "address", f"Replace PO box with street address: {account['name']}",
             ["The match itself is solid (see the evidence). The CRM billing street is a PO box.",
              "A PO box can be a deliberate mailing address for invoices, so the website cannot prove it is wrong."],
-            "Low", [_patch(account, {"billing_street": location["street"]})],
+            "Low", [_patch(account, _website_address(location))],
             [account["account_id"], location["street"]], [account], location, contacts,
             advice="Suggest rejecting unless billing confirms the PO box is out of date."))
     return out

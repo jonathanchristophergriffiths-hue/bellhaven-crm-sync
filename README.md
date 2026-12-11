@@ -25,6 +25,9 @@ Tests: `pip install pytest`, then `python -m pytest`. They use a saved copy of t
 | `scraper.py` | Crawls the website from the home page |
 | `normalize.py` | Makes streets, names and phones comparable |
 | `matcher.py` | Matches locations to accounts and builds proposals |
+| `rules.py` | How each field behaves: what it depends on and how often it changes |
+| `contacts.py` | Customer updates and six-month check-ins |
+| `notes.py` | The "How it works" tab |
 | `store.py` | Remembers every proposal and decision (SQLite) |
 | `app.py` | Review screen |
 | `executor.py` | The only code that writes to the CRM |
@@ -35,9 +38,19 @@ Tests: `pip install pytest`, then `python -m pytest`. They use a saved copy of t
 - **Normalize first:** "Northwest" and "NW", "Centre" and "Center", "Memory Support" and "Memory Care" become the same before anything is compared.
 - **Then compare four things:** the parent, plus the child's name, address and care. What still differs is a real difference.
 - **Match:** same street and state, plus the same zip or city.
-- **Backup match:** same name and city when the CRM street is blank or a PO box, or when the phone or administrator agrees.
-- **Not a match:** a shared name alone. Amberly Manor in Colorado is not Amberly Manor in Ohio.
+- **Backup match:** same name in the same city. A different street or phone is shown to the reviewer instead of creating a second account.
+- **Not a match:** the same name in another city. Amberly Manor in Colorado is not Amberly Manor in Ohio.
 - **Mixed-up data stops the run:** one account matching two locations, or two locations at one address.
+
+## Field rules
+
+- **Tied:** city, state and zip always follow the street. They change together or not at all.
+- **Steady:** name, care type and parent usually stay the same. A change needs evidence.
+- **Changes often:** street and phone. The customer can report a change, and is due a check-in every six months.
+
+## Ready to update
+
+When the parent matches and at least two of name, address and care match too, the account is clearly the right one. Those updates are grouped and approved with one click. Nothing is written without that click.
 
 ## What each finding does
 

@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS proposals (
     first_seen TEXT NOT NULL,
     decided_at TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS confirmations (
+    account_id TEXT PRIMARY KEY, confirmed_on TEXT NOT NULL   -- when the customer last confirmed their details
+);
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY, at TEXT NOT NULL, summary TEXT NOT NULL
 );
@@ -55,8 +58,10 @@ class Store:
             # A proposal nobody decided, that the data no longer supports, leaves the queue.
             # A failed item that already created an account stays, because it needs a retry.
             current = {p["id"] for p in proposals}
-            for row in self.db.execute("SELECT id FROM proposals WHERE status = 'pending' "
-                                       "OR (status = 'failed' AND created_account = '')").fetchall():
+            # Customer updates come from a person, not from this run, so they stay too.
+            for row in self.db.execute("SELECT id FROM proposals WHERE "
+                                       "json_extract(body, '$.kind') IS NOT 'contact_update' AND (status = 'pending' "
+                                       "OR (status = 'failed' AND created_account = ''))").fetchall():
                 if row["id"] not in current:
                     self.db.execute("UPDATE proposals SET status = 'withdrawn' WHERE id = ?", (row["id"],))
                     counts["withdrawn"] += 1
@@ -82,6 +87,19 @@ class Store:
         """Saved right after a create, so a retry never creates a second account."""
         with self.db:
             self.db.execute("UPDATE proposals SET created_account = ? WHERE id = ?", (account_id, proposal_id))
+
+    def add(self, proposal):
+        """Queue one proposal. Returns False if the same one is already here."""
+        with self.db:
+            return self.db.execute("INSERT OR IGNORE INTO proposals (id, status, body, first_seen) "
+                                   "VALUES (?, 'pending', ?, ?)", (proposal["id"], json.dumps(proposal), now())).rowcount == 1
+
+    def confirm(self, account_id):
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO confirmations VALUES (?, ?)", (account_id, now()[:10]))
+
+    def confirmed(self):
+        return {r["account_id"]: r["confirmed_on"] for r in self.db.execute("SELECT * FROM confirmations")}
 
     def log_run(self, summary):
         with self.db:
