@@ -12,11 +12,14 @@ CREATE TABLE IF NOT EXISTS proposals (
     message TEXT NOT NULL DEFAULT '',
     created_account TEXT NOT NULL DEFAULT '',
     first_seen TEXT NOT NULL,
-    decided_at TEXT NOT NULL DEFAULT ''
+    decided_at TEXT NOT NULL DEFAULT '',
+    edits TEXT NOT NULL DEFAULT '{}'   -- values typed in by hand, kept across daily runs
 );
 CREATE TABLE IF NOT EXISTS confirmations (
     account_id TEXT PRIMARY KEY, confirmed_on TEXT NOT NULL   -- when the customer last confirmed their details
 );
+CREATE TABLE IF NOT EXISTS copies (system TEXT PRIMARY KEY, body TEXT NOT NULL);  -- modeled downstream tools
+CREATE TABLE IF NOT EXISTS logs (system TEXT PRIMARY KEY, at TEXT NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY, at TEXT NOT NULL, summary TEXT NOT NULL
 );
@@ -34,6 +37,8 @@ class Store:
         self.db = sqlite3.connect(path, timeout=30)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        if "edits" not in {r["name"] for r in self.db.execute("PRAGMA table_info(proposals)")}:  # older file
+            self.db.execute("ALTER TABLE proposals ADD COLUMN edits TEXT NOT NULL DEFAULT '{}'")
 
     def close(self):
         self.db.close()
@@ -76,7 +81,7 @@ class Store:
 
     @staticmethod
     def _row(row):
-        return {**dict(row), "body": json.loads(row["body"])}
+        return {**dict(row), "body": json.loads(row["body"]), "edits": json.loads(row["edits"])}
 
     def decide(self, proposal_id, status, reason="", message=""):
         with self.db:
@@ -87,6 +92,10 @@ class Store:
         """Saved right after a create, so a retry never creates a second account."""
         with self.db:
             self.db.execute("UPDATE proposals SET created_account = ? WHERE id = ?", (account_id, proposal_id))
+
+    def save_edits(self, proposal_id, edits):
+        with self.db:
+            self.db.execute("UPDATE proposals SET edits = ? WHERE id = ?", (json.dumps(edits), proposal_id))
 
     def add(self, proposal):
         """Queue one proposal. Returns False if the same one is already here."""
@@ -100,6 +109,21 @@ class Store:
 
     def confirmed(self):
         return {r["account_id"]: r["confirmed_on"] for r in self.db.execute("SELECT * FROM confirmations")}
+
+    def save_copy(self, system, accounts):
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO copies VALUES (?, ?)", (system, json.dumps(accounts)))
+
+    def load_copy(self, system):
+        row = self.db.execute("SELECT body FROM copies WHERE system = ?", (system,)).fetchone()
+        return json.loads(row["body"]) if row else {}
+
+    def save_log(self, system, log):
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO logs VALUES (?, ?, ?)", (system, now(), json.dumps(log)))
+
+    def load_logs(self):
+        return {r["system"]: {"at": r["at"], **json.loads(r["body"])} for r in self.db.execute("SELECT * FROM logs")}
 
     def log_run(self, summary):
         with self.db:

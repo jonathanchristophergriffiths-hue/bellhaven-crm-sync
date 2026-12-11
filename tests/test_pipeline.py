@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from bellhaven import app, config, contacts, executor, matcher, normalize, rules, run, scraper
+from bellhaven import app, config, contacts, executor, matcher, normalize, rules, run, scraper, sync, systems, veracity
 from bellhaven.store import Store
 
 DATA = Path(__file__).parent / "fixtures"
@@ -69,10 +69,12 @@ def about(store, text):
     return next(r for r in store.all() if text in r["body"]["title"])
 
 
-def approve_all(store, crm):
-    for _ in range(2):  # second pass picks up items that had to wait for another one
-        for row in pending(store):
-            app.decide(store, crm, row["id"], "approve", "")
+def push(store, crm, *ids):
+    sync.sync(store, crm, ids)
+
+
+def push_all(store, crm):
+    push(store, crm, *[r["id"] for r in app.waiting(store.all())])
 
 
 def test_every_location_is_accounted_for(store, crm):
@@ -89,7 +91,7 @@ def test_every_location_is_accounted_for(store, crm):
 def test_sop_keeps_old_account_untouched(store, crm):
     go(store, crm)
     before = crm.get(TIFFIN)
-    app.decide(store, crm, about(store, "Bellhaven of Tiffin")["id"], "approve", "")
+    push(store, crm, about(store, "Bellhaven of Tiffin")["id"])
     old = crm.get(TIFFIN)
     new = crm.get(old["chow_current_account"])
     assert {**old, "chow_current_account": ""} == before
@@ -98,7 +100,7 @@ def test_sop_keeps_old_account_untouched(store, crm):
 
 def test_sold_facility_links_to_existing_account(store, crm):
     go(store, crm)
-    app.decide(store, crm, about(store, "Sold: Bellhaven of Sandusky")["id"], "approve", "")
+    push(store, crm, about(store, "Sold: Bellhaven of Sandusky")["id"])
     old = crm.get(SANDUSKY)
     assert old["chow_current_account"] == MILLSTONE
     assert old["parent_id"] == BELLHAVEN and old["status"] == "Active"
@@ -112,8 +114,8 @@ def test_lookalikes_are_not_matched(store, crm):
 
 def test_rerun_after_decisions_proposes_nothing(store, crm):
     go(store, crm)
-    app.decide(store, crm, about(store, "PO box")["id"], "reject", "Mailing address")
-    approve_all(store, crm)
+    store.decide(about(store, "PO box")["id"], "rejected")
+    push_all(store, crm)
     assert {r["status"] for r in store.all()} == {"applied", "rejected"}
     writes, rows = crm.writes, len(store.all())
     counts = go(store, crm)["counts"]
@@ -124,14 +126,14 @@ def test_rerun_after_decisions_proposes_nothing(store, crm):
 def test_rejections_survive_reruns(store, crm):
     go(store, crm)
     for row in pending(store):
-        app.decide(store, crm, row["id"], "reject", "")
+        store.decide(row["id"], "rejected")
     assert go(store, crm)["counts"]["already_decided"] == 25
     assert not pending(store) and crm.writes == 0
 
 
 def test_end_state(store, crm):
     go(store, crm)
-    approve_all(store, crm)
+    push_all(store, crm)
     live = [a for a in crm.accounts() if a["parent_id"] == BELLHAVEN and a["status"] == "Active"
             and not matcher.settled(a)]
     want = {(normalize.name(l["name"]), l["city"]) for l in load("locations")}
@@ -142,7 +144,7 @@ def test_changed_account_is_refused(store, crm):
     go(store, crm)
     row = about(store, "Lima")
     crm.rows["001LGFPBJY4N9MB6KL"]["outstanding_ar"] = 900  # AR appears after the proposal
-    app.decide(store, crm, row["id"], "approve", "")
+    push(store, crm, row["id"])
     assert store.get(row["id"])["status"] == "failed" and crm.writes == 0
     go(store, crm)  # the next run switches to the SOP path
     assert store.get(row["id"])["status"] == "withdrawn"
@@ -160,19 +162,19 @@ def test_retry_does_not_create_twice(store, crm):
     go(store, crm)
     row = about(store, "Bellhaven of Tiffin")
     crm.fail_updates = True
-    app.decide(store, crm, row["id"], "approve", "")
+    push(store, crm, row["id"])
     assert store.get(row["id"])["status"] == "failed"
     crm.fail_updates = False
-    app.decide(store, crm, row["id"], "approve", "")
+    push(store, crm, row["id"])
     assert store.get(row["id"])["status"] == "applied"
     assert sum(a["account_id"].startswith("NEW") for a in crm.accounts()) == 1
 
 
-def test_dependent_duplicate_waits(store, crm):
+def test_item_is_not_written_without_the_one_it_points_to(store, crm):
     go(store, crm)
     row = about(store, "Duplicate: Kettering Care Centre")
-    app.decide(store, crm, row["id"], "approve", "")
-    assert store.get(row["id"])["status"] == "pending" and crm.writes == 0
+    push(store, crm, row["id"])
+    assert store.get(row["id"])["status"] == "failed" and crm.writes == 0
 
 
 def test_half_empty_site_stops_the_run(store, crm):
@@ -202,7 +204,7 @@ def test_billing_sop_both_halves(store, crm, revenue, ar, locked):
     crm.rows[TIFFIN].update(lifetime_revenue=revenue, outstanding_ar=ar)
     before = crm.get(TIFFIN)
     go(store, crm)
-    approve_all(store, crm)
+    push_all(store, crm)
     after = crm.get(TIFFIN)
     if locked:
         new = crm.get(after["chow_current_account"])
@@ -283,7 +285,7 @@ def test_customer_update_waits_for_review_then_stays_on_the_account(store, crm):
     assert crm.writes == 0
     go(store, crm)  # the daily run must not drop it
     assert store.get(update)["status"] == "pending"
-    app.decide(store, crm, update, "approve", "")
+    push(store, crm, update)
     saved = crm.get(WOOSTER)
     assert (saved["billing_street"], saved["billing_zip"], saved["phone"]) == ("9 New Rd", "44691", "(330) 555-0101")
     assert WOOSTER in store.confirmed()
@@ -305,20 +307,109 @@ def test_contact_page_escapes_input(store, crm):
     assert "<script>" not in html and "<b>bad</b>" not in html
 
 
-def test_ready_means_parent_and_two_child_variables_match(store, crm):
-    go(store, crm)
-    ready = {r["body"]["accounts"][0]["name"] for r in store.all() if app.is_ready(r)}
-    assert ready == {"Riverbend Manor Care Center", "Sunny Acres Retirement Home", "Chesterton Senior Commons",
-                     "Bellhaven of Portsmouth"}
-
-
-def test_two_differences_are_not_ready(store, crm):
-    crm.rows["001CF3LDWVRGL09P4F"]["care_type"] = "Memory Care"  # Portsmouth: zip and care both differ
-    go(store, crm)
-    assert not app.is_ready(about(store, "Fix zip: Bellhaven of Portsmouth"))
-
-
-def test_the_daily_run_never_writes_ready_items(store, crm):
+def test_the_daily_run_never_writes(store, crm):
     go(store, crm)
     go(store, crm)
     assert crm.writes == 0
+
+
+# ---------- veracity, manual entry and sync ----------
+
+def shown(store, text):
+    return sync.with_edits(about(store, text))
+
+
+def test_parent_counts_most_and_more_matches_mean_higher_scores():
+    same = dict.fromkeys(veracity.WEIGHTS, True)
+    drop = {v: veracity.score({**same, v: False})["care" if v != "care" else "name"] for v in veracity.WEIGHTS}
+    assert min(drop, key=drop.get) == "parent"
+    one_off = veracity.score({**same, "name": False})
+    two_off = veracity.score({**same, "name": False, "address": False})
+    assert all(one_off[v] > two_off[v] for v in veracity.WEIGHTS)
+
+
+def test_least_certain_is_first(store, crm):
+    go(store, crm)
+    scores = [sync.with_edits(r)["score"] for r in app.waiting(store.all())]
+    assert scores == sorted(scores) and len(scores) == 25
+    assert shown(store, "PO box")["scores"]["address"] == veracity.PO_BOX
+    assert shown(store, "Bellhaven of Coldwater")["score"] < shown(store, "Create Bellhaven of Batavia")["score"]
+
+
+def test_typed_value_is_written_and_survives_a_daily_run(store, crm):
+    go(store, crm)
+    row = about(store, "Create Bellhaven of Batavia")
+    values = {**sync.planned(row["body"]), "phone": "513-555-0102"}
+    assert app.save_typed(store, {row["id"]: values}) == []
+    go(store, crm)
+    assert shown(store, "Create Bellhaven of Batavia")["scores"]["phone"] == veracity.BY_HAND
+    push(store, crm, row["id"])
+    assert crm.get(store.get(row["id"])["created_account"])["phone"] == "(513) 555-0102"
+
+
+def test_typed_street_takes_its_zip_along(store, crm):
+    go(store, crm)
+    row = about(store, "Chesterton")
+    app.save_typed(store, {row["id"]: {**sync.planned(row["body"]), "billing_street": "5 Oak St"}})
+    push(store, crm, row["id"])
+    saved = crm.get("0013NUZQHQUEZ8DXEG")
+    assert store.get(row["id"])["status"] == "applied"
+    assert (saved["billing_street"], saved["billing_zip"], saved["name"]) == ("5 Oak St", "46304", "Bellhaven of Chesterton")
+
+
+def test_typed_values_never_touch_a_preserved_account(store, crm):
+    go(store, crm)
+    before = crm.get(TIFFIN)
+    row = about(store, "Bellhaven of Tiffin")
+    app.save_typed(store, {row["id"]: {**sync.planned(row["body"]), "name": "Typed name"}})
+    push(store, crm, row["id"])
+    old = crm.get(TIFFIN)
+    assert {**old, "chow_current_account": ""} == before
+    assert crm.get(old["chow_current_account"])["name"] == "Typed name"
+    sold = about(store, "Sold: Bellhaven of Sandusky")
+    assert app.save_typed(store, {sold["id"]: {"name": "x"}})  # refused: nothing to edit there
+
+
+def test_bad_typed_value_is_reported(store, crm):
+    go(store, crm)
+    row = about(store, "Create Bellhaven of Batavia")
+    problems = app.save_typed(store, {row["id"]: {**sync.planned(row["body"]), "billing_zip": "12"}})
+    assert "five digits" in problems[0] and store.get(row["id"])["edits"] == {}
+
+
+def test_page_escapes_typed_values(store, crm):
+    go(store, crm)
+    row = about(store, "Create Bellhaven of Batavia")
+    assert "<script>x" not in app.render_page(store, typed={row["id"]: {"name": '"><script>x'}})
+
+
+# ---------- connected systems ----------
+
+def test_each_log_names_the_account_and_field(store, crm):
+    systems.copy_to_all(store, crm.accounts())
+    crm.rows[WOOSTER]["phone"] = "(555) 000-0000"
+    for system in systems.DOWNSTREAM:
+        systems.run_log(store, crm, "x", system)
+    logs = store.load_logs()
+    assert len(logs["support"]["problems"]) == 1 and "phone" in logs["support"]["problems"][0]
+    assert logs["billing"]["problems"] == [] == logs["marketing"]["problems"]  # they do not hold the phone
+    systems.copy_to(store, "support", crm.accounts())
+    systems.run_log(store, crm, "x", "support")
+    assert store.load_logs()["support"]["problems"] == []
+
+
+def test_crm_log_finds_a_value_that_changed_back(store, crm):
+    go(store, crm)
+    push_all(store, crm)
+    systems.run_log(store, crm, "x", "crm")
+    assert store.load_logs()["crm"]["problems"] == []
+    crm.rows["0013NUZQHQUEZ8DXEG"]["name"] = "Chesterton Senior Commons"
+    systems.run_log(store, crm, "x", "crm")
+    assert "name was written as" in store.load_logs()["crm"]["problems"][0]
+
+
+def test_new_account_missing_downstream_is_reported(store, crm):
+    go(store, crm)
+    systems.copy_to_all(store, crm.accounts())
+    push(store, crm, about(store, "Create Bellhaven of Batavia")["id"])
+    assert any("has not arrived here" in p for p in systems.compare_copy(store, "billing", crm.accounts()))

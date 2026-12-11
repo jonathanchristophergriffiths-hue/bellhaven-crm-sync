@@ -12,6 +12,7 @@ from collections import defaultdict
 from datetime import date
 
 from . import normalize as norm
+from . import veracity
 
 # Fields compared again right before writing. If any changed, the write is refused.
 WATCHED = ["name", "parent_id", "care_type", "phone", "billing_street", "billing_city", "billing_state",
@@ -83,14 +84,20 @@ def evidence(location, account, contacts):
 # ---------- building proposals ----------
 
 def _proposal(kind, title, why, confidence, ops, key, accounts=(), location=None,
-              contacts=None, depends_on=None, advice="", ready=False):
+              contacts=None, depends_on=None, advice="", agrees=None, caps=None):
     # The id comes from the decision itself, not from the evidence, so a decided
     # item keeps its id on every later run and is never proposed again.
     digest = hashlib.sha256(json.dumps([kind, *key]).encode()).hexdigest()[:16]
     contacts = contacts or {}
+    if agrees is None:
+        agrees = veracity.agreement(location, accounts[0]) if location and accounts else dict.fromkeys(veracity.WEIGHTS, False)
+    scores = veracity.score(agrees, caps)
+    written = {f for op in ops for f in op["fields"]}
+    at_stake = [v for v in scores if not agrees[v] and written & set(veracity.FIELDS[v])]
     return {
+        "scores": scores, "at_stake": at_stake, "website": _website_values(location),
         "id": digest, "kind": kind, "title": title, "why": why, "confidence": confidence,
-        "advice": advice, "ready": ready, "ops": ops, "depends_on": depends_on,
+        "advice": advice, "ops": ops, "depends_on": depends_on,
         "source_url": location["url"] if location else "",
         "accounts": [{
             "id": a["account_id"], "name": a["name"], "parent": a["parent_name"] or "(none)",
@@ -98,6 +105,14 @@ def _proposal(kind, title, why, confidence, ops, key, accounts=(), location=None
             "evidence": evidence(location, a, contacts.get(a["account_id"], [])) if location else [],
         } for a in accounts],
     }
+
+
+def _website_values(location):
+    if not location:
+        return {}
+    return {"parent": location["parent"], "name": location["name"], "care": ", ".join(location["care"]),
+            "address": f"{location['street']}, {location['city']}, {location['state']} {location['zip']}",
+            "phone": location["phone"]}
 
 
 def _patch(account, changes, note=""):
@@ -162,13 +177,7 @@ def _propose_create(location, accounts, parent, contacts):
     return _proposal(
         "create", f"Create {location['name']}", why, "Medium" if near else "High",
         [_create(location, parent, f"Created from the Bellhaven website: {location['url']}")],
-        _place_key(location), near, location, contacts)
-
-
-def ready_to_update(location, account):
-    """The parent matches and at least two of name, address and care do too."""
-    different = norm.differences(location, account)
-    return "parent" not in different and len(different) <= 1
+        _place_key(location), near, location, contacts, agrees=dict.fromkeys(veracity.WEIGHTS, False))
 
 
 def _website_address(location):
@@ -184,7 +193,8 @@ def propose_contact_update(account, fields, told_by):
         "contact_update", f"Customer update: {account['name']}",
         [f"Reported by {told_by} on {today}.", "Address and phone can change often, so the customer's word is the source."],
         "Medium", [_patch(account, fields, f"Contact details updated {today}, reported by {told_by}.")],
-        [account["account_id"], sorted(fields.items()), today], [account], ready=True)
+        [account["account_id"], sorted(fields.items()), today], [account],
+        agrees={v: not set(fields) & set(veracity.FIELDS[v]) for v in veracity.WEIGHTS})
 
 
 def _propose_fix(location, account, parent, contacts, tied):
@@ -228,8 +238,7 @@ def _propose_fix(location, account, parent, contacts, tied):
         out.append(_proposal(
             kind, f"{verb}: {account['name']}" + (f" → {location['name']}" if "name" in changes else ""),
             why, "Medium" if tied else "High", [_patch(account, changes, " ".join(notes))],
-            [account["account_id"], sorted(changes.items())], [account], location, contacts,
-            ready=ready_to_update(location, account)))
+            [account["account_id"], sorted(changes.items())], [account], location, contacts))
     if norm.is_po_box(account["billing_street"]):
         out.append(_proposal(
             "address", f"Replace PO box with street address: {account['name']}",
@@ -237,7 +246,8 @@ def _propose_fix(location, account, parent, contacts, tied):
              "A PO box can be a deliberate mailing address for invoices, so the website cannot prove it is wrong."],
             "Low", [_patch(account, _website_address(location))],
             [account["account_id"], location["street"]], [account], location, contacts,
-            advice="Suggest rejecting unless billing confirms the PO box is out of date."))
+            advice="Suggest leaving this out unless billing confirms the PO box is out of date.",
+            caps={"address": veracity.PO_BOX}))
     return out
 
 
@@ -294,7 +304,13 @@ def _propose_departed(account, accounts):
              "Missing from a website is not proof of a sale or closure, so the parent stays and a person checks."],
             "Medium", [_patch(account, {"status": "Needs Review"},
                               "Not listed on the Bellhaven website. Confirm current owner or closure.")],
-            [account["account_id"]], [account])
+            [account["account_id"]], [account], caps={"parent": veracity.NOT_LISTED})
+    different = norm.differences({"parent": successor["parent_name"], "name": successor["name"],
+                                  "street": successor["billing_street"], "city": successor["billing_city"],
+                                  "state": successor["billing_state"], "zip": successor["billing_zip"],
+                                  "care": [successor["care_type"]]}, account)
+    same = {v: v not in different for v in veracity.WEIGHTS}
+    same["phone"] = norm.phone(successor["phone"]) == norm.phone(account["phone"])
     sold = f"{successor['name']} ({successor['parent_name']}) is an active account at the same address."
     if billing_locked(account):
         return _proposal(
@@ -304,13 +320,13 @@ def _propose_departed(account, accounts):
              f"${money(account, 'outstanding_ar'):,.0f}. The old account keeps its parent.",
              "The new owner's account already exists, so it is linked instead of creating another duplicate."],
             "High", [_patch(account, {"chow_current_account": successor["account_id"]})],
-            [account["account_id"], successor["account_id"]], [account, successor])
+            [account["account_id"], successor["account_id"]], [account, successor], agrees=same)
     return _proposal(
         "duplicate", f"Sold: {account['name']} → {successor['name']}",
         [gone, sold, "No open AR to protect, so this copy can be closed in favor of the new owner's account."],
         "High", [_patch(account, {"duplicate_of_account": successor["account_id"], "status": "Inactive"},
                         f"Facility is now {successor['account_id']} under {successor['parent_name']}.")],
-        [account["account_id"], successor["account_id"]], [account, successor])
+        [account["account_id"], successor["account_id"]], [account, successor], agrees=same)
 
 
 def build(locations, accounts, contact_rows, parent_name):

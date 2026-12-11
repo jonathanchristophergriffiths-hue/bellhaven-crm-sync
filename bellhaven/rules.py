@@ -43,10 +43,29 @@ def broken(fields):
     return ""
 
 
+def clean(fields):
+    """Check and tidy values a person typed. Raises ValueError with a plain message."""
+    fields = {f: " ".join(str(v).split()) for f, v in fields.items()}
+    if "billing_state" in fields:
+        fields["billing_state"] = fields["billing_state"].upper()
+        if not re.fullmatch(r"[A-Z]{2}", fields["billing_state"]):
+            raise ValueError("State should be two letters, like OH.")
+    if "billing_zip" in fields and not re.fullmatch(r"\d{5}", fields["billing_zip"]):
+        raise ValueError("Zip should be five digits.")
+    if "phone" in fields:
+        digits = re.sub(r"\D", "", fields["phone"])
+        if len(digits) != 10:
+            raise ValueError("Phone should have ten digits.")
+        fields["phone"] = f"({digits[:3]}) {digits[3:6]}-{digits[6:]}"
+    for field, value in fields.items():
+        if not value:
+            raise ValueError(f"{FIELDS[field][0]} cannot be blank.")
+    return fields
+
+
 def customer_update(form):
     """Turn what a customer reported into CRM fields. Blank means no change."""
-    fields = {f: " ".join(form.get(f, "").split()) for f in FIELDS}
-    fields = {f: v for f, v in fields.items() if v}
+    fields = {f: form[f] for f in FIELDS if form.get(f, "").strip()}
     address = [f for f in ("billing_street", *tied_to("billing_street")) if f in fields]
     if set(fields) - {"phone", *address}:
         raise ValueError("Only an address or phone number can be changed here.")
@@ -56,18 +75,7 @@ def customer_update(form):
         raise ValueError("City, state and zip follow the street. Enter the full new address.")
     if broken(fields):
         raise ValueError(broken(fields))
-    if address:
-        fields["billing_state"] = fields["billing_state"].upper()
-        if not re.fullmatch(r"[A-Z]{2}", fields["billing_state"]):
-            raise ValueError("State should be two letters, like OH.")
-        if not re.fullmatch(r"\d{5}", fields["billing_zip"]):
-            raise ValueError("Zip should be five digits.")
-    if "phone" in fields:
-        digits = re.sub(r"\D", "", fields["phone"])
-        if len(digits) != 10:
-            raise ValueError("Phone should have ten digits.")
-        fields["phone"] = f"({digits[:3]}) {digits[3:6]}-{digits[6:]}"
-    return fields
+    return clean(fields)
 
 
 def check_in_due(account, confirmed_on):

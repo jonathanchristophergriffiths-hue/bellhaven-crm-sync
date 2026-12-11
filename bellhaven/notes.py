@@ -1,11 +1,11 @@
 """The How it works tab: the logic in plain words, kept beside the code that does it."""
-from . import rules
+from . import rules, systems
 
 SECTIONS = [
     ("What it does", [
         "Reads every community on the Bellhaven website.",
         "Finds the matching account in the CRM.",
-        "Queues each difference here. Nothing reaches the CRM until someone approves it.",
+        "Lists each difference here. Nothing reaches the CRM until someone clicks Sync to CRM.",
     ]),
     ("How a match is made", [
         "Formatting is cleaned up first, so \"Northwest\" equals \"NW\" and \"Memory Support\" equals \"Memory Care\".",
@@ -13,10 +13,23 @@ SECTIONS = [
         "The same building is a match. So is the same name in the same city.",
         "The same name in another city is not a match. Amberly Manor in Colorado is not the one in Ohio.",
     ]),
-    ("Ready to update", [
-        "The parent matches, and at least two of name, address and care match too.",
-        "These can all be approved with one click, because the account is clearly the right one.",
-        "Anything that moves, creates, closes or links an account is reviewed on its own.",
+    ("Veracity percent", [
+        "Each variable gets a percent for how likely its value is to be true.",
+        "The more the website and the CRM agree, the higher every percent goes.",
+        "The parent counts most (40), then address (25), name (20), care (10) and phone (5).",
+        "A value only one system has starts at 50%. A value typed in by hand gets 90%.",
+        "An item's percent is its weakest value that would be written. The lowest are at the top.",
+        "These are scores from rules, used to decide what to look at first. They are not measured odds.",
+    ]),
+    ("Sync to CRM", [
+        "One button writes everything on the list, then checks the website again.",
+        "Type over any value first if it is wrong. Leave out anything that should not be written.",
+        "The parent cannot be typed over, because the billing rule decides it.",
+    ]),
+    ("Connected systems", [
+        systems.RULE,
+        "After each sync, the new CRM values are passed on and every log runs again.",
+        "Billing, marketing and support are modeled, because the sandbox does not include them.",
     ]),
     ("Billing rule", [
         "Revenue history and open AR above zero: the parent never changes. The old account stays as it is, "
@@ -29,7 +42,7 @@ SECTIONS = [
         "Under Bellhaven but not on the website, with no known new owner: marked Needs Review, and the parent stays.",
     ]),
     ("Safe to run every day", [
-        "A decision is remembered, so the same change is never proposed twice.",
+        "Synced and left out items are remembered, so the same change never comes back.",
         "The account is read again before each write. If it changed, the write stops.",
         "It is read once more after the write, to confirm it saved and nothing else changed.",
     ]),

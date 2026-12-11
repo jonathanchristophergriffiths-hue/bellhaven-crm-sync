@@ -1,6 +1,6 @@
 """The Contact details tab: customer updates and the six-month check-in list.
 
-An update is only queued here. It goes through the same review and write steps as everything else.
+An update only joins the list here. It is written with the next Sync to CRM, like everything else.
 """
 from datetime import date
 from html import escape
@@ -60,14 +60,14 @@ def page(store, crm, form_key, form=None, error=""):
                       f'{escape(a["name"])}, {escape(a["billing_city"])}</option>' for a in accounts)
     box = lambda name, label: (f'<label class="field">{label}<input name="{name}" value="{escape(form.get(name, ""))}"></label>')
     return f"""
-<h2>Customer reported a change</h2><div class="mute">Fill in only what changed. It waits for review before it reaches the CRM.</div>
+<h2>Customer reported a change</h2><div class="mute">Fill in only what changed. It joins the list and is written with the next Sync to CRM.</div>
 <form class="card" method="post" action="/contact">{key}
 {f'<div class="msg err" role="alert">{escape(error)}</div>' if error else ""}
 <label class="field">Account<select name="account_id"><option value="">Choose an account</option>{options}</select></label>
 {box("told_by", "Who told you")}{box("phone", "New phone")}
 {box("billing_street", "New street")}{box("billing_city", "City")}{box("billing_state", "State")}{box("billing_zip", "Zip")}
 <p class="mute">A new street needs its city, state and zip, because those always follow the address.</p>
-<button class="go">Send to review</button></form>
+<button class="go">Add to the list</button></form>
 <h2>Six-month check-ins ({len(accounts)})</h2><div class="mute">Active customers, next one due first. Nothing is sent automatically.</div>
 <div class="card"><p><b>When they join:</b> {rules.ONBOARDING_NOTE}</p><p><b>Every six months:</b> {rules.CHECK_IN_NOTE}</p></div>
 <div class="card scroll"><table><tr><th>Account</th><th>Details we have</th><th>Ask again</th><th></th></tr>{"".join(rows)}</table></div>"""
