@@ -1,0 +1,5 @@
+.env
+data/
+__pycache__/
+.pytest_cache/
+SUBMISSION_NOTES.txt

@@ -1,0 +1,5 @@
+# Runs every day at 6:00 AM server time, before the sales team starts.
+# It runs on the same machine as the review app because both share data/review.db.
+# flock skips a run if the last one is still going. The job only queues proposals,
+# so a person still approves every CRM write in the review app.
+0 6 * * * cd /opt/bellhaven-crm-sync && flock -n data/run.lock python3 -m bellhaven.run >> data/run.log 2>&1
