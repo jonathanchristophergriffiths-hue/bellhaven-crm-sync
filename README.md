@@ -1,6 +1,6 @@
 # Bellhaven CRM sync
 
-Compares the Bellhaven website with the CRM every day and lists the differences, least certain first. One button syncs them to the CRM.
+Compares the Bellhaven website with the CRM every day and lists the differences, most certain first. One button syncs them to the CRM.
 
 Three things it protects:
 

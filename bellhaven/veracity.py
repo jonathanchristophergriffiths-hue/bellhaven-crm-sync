@@ -29,11 +29,6 @@ def agreement(location, account):
     return out
 
 
-def well_matched(agrees):
-    """The parent and at least two of name, address and care are the same in both systems."""
-    return agrees["parent"] and sum(agrees[v] for v in ("name", "address", "care")) >= 2
-
-
 def percent(credits, cap=NEVER_CERTAIN):
     """One percent for the whole item, rounded to the nearest 10. Good data from the website
     scores high even when the CRM has no account yet. An owner nobody can find scores low."""

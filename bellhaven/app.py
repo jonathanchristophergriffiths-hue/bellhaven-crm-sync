@@ -28,7 +28,7 @@ FORM_KEY = secrets.token_hex(16)   # stops other websites from posting to this a
 WRITE_LOCK = threading.Lock()      # one sync at a time, so a double click cannot write twice
 KEY = f'<input type="hidden" name="key" value="{FORM_KEY}">'
 
-VIEWS = {"low": "Lowest percent first", "high": "Highest percent first", "match": "Parent + 2 details match"}
+VIEWS = {"high": "Highest percent first", "low": "Lowest percent first"}
 
 TABS = {"pending": "To sync", "applied": "Synced", "rejected": "Left out",
         "why": "Why it matters", "notes": "How it works"}
@@ -213,10 +213,9 @@ def job_status():
     return _github["text"]
 
 
-def waiting(rows, view="low"):
-    """Items still to write, least certain first unless another view is picked."""
-    rows = [r for r in rows if r["status"] in ("pending", "failed")
-            and (view != "match" or r["body"].get("well_matched"))]
+def waiting(rows, view="high"):
+    """Items still to write, most certain first unless the other view is picked."""
+    rows = [r for r in rows if r["status"] in ("pending", "failed")]
     return sorted(rows, key=lambda r: sync.with_edits(r)["score"], reverse=view == "high")
 
 
@@ -227,7 +226,7 @@ def render_list(rows, names, typed):
     return f'<form method="post" action="/sync">{KEY}<button disabled hidden></button>{cards}'
 
 
-def render_page(store, tab="pending", extra="", message="", error="", typed=None, view="low"):
+def render_page(store, tab="pending", extra="", message="", error="", typed=None, view="high"):
     rows, last = store.all(), store.last_run()
     groups = {"pending": waiting(rows), "applied": [r for r in rows if r["status"] == "applied"],
               "rejected": [r for r in rows if r["status"] == "rejected"]}
@@ -249,14 +248,14 @@ def render_page(store, tab="pending", extra="", message="", error="", typed=None
         shown = groups[tab]
         if tab == "pending":
             shown = waiting(rows, view)
-            body.append("<nav>" + "".join(f'<a href="/?view={v}" class="{"on" if v == view else ""}">{label}{f" ({len(waiting(rows, v))})" if v == "match" else ""}</a>'
+            body.append("<nav>" + "".join(f'<a href="/?view={v}" class="{"on" if v == view else ""}">{label}</a>'
                                           for v, label in VIEWS.items()) + "</nav>")
         body.append(render_list(shown, names, typed or {}))
         if tab == "pending":
             # Only the items on screen are sent, so a view can be synced by itself.
             ids = "".join(f'<input type="hidden" name="id" value="{r["id"]}">' for r in shown)
             count = f" ({len(shown)})" if shown else ""
-            label = "Sync these to CRM" if view == "match" else "Sync to CRM"
+            label = "Sync to CRM"
             body.append(f'<div class="bar"><div class="in"><input type="hidden" name="view" value="{view}">{ids}'
                         f'<button>{label}{count}</button></div></div>')
         body.append("</form>")
@@ -337,8 +336,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path != "/":
             return self._send(404, "Not found")
         query = parse_qs(url.query)
-        tab, view = query.get("tab", ["pending"])[0], query.get("view", ["low"])[0]
-        view = view if view in VIEWS else "low"
+        tab, view = query.get("tab", ["pending"])[0], query.get("view", ["high"])[0]
+        view = view if view in VIEWS else "high"
         tab = tab if tab in TABS else "pending"
         store = Store(config.DB_PATH)
         try:
@@ -369,7 +368,7 @@ class Handler(BaseHTTPRequestHandler):
     def _act(self, store, crm, form, fields):
         item = store.get(form.get("one", ""))
         if self.path == "/sync":
-            typed, view = typed_values(form), form.get("view") if form.get("view") in VIEWS else "low"
+            typed, view = typed_values(form), form.get("view") if form.get("view") in VIEWS else "high"
             ids = [form["only"]] if "only" in form else fields.get("id", [])
             problems = save_typed(store, {i: v for i, v in typed.items() if i in ids})
             save_typed(store, {i: v for i, v in typed.items() if i not in ids})  # kept, but they cannot block this sync

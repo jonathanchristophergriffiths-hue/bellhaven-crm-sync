@@ -289,10 +289,10 @@ def test_parent_counts_most_and_more_matches_mean_higher_scores():
     assert veracity.percent({**same, "name": 0}) > veracity.percent({**same, "name": 0, "address": 0})
 
 
-def test_least_certain_is_first(store, crm):
+def test_most_certain_is_first(store, crm):
     go(store, crm)
     scores = [sync.with_edits(r)["score"] for r in app.waiting(store.all())]
-    assert scores == sorted(scores) and len(scores) == 25
+    assert scores == sorted(scores, reverse=True) and len(scores) == 25
     assert all(s % 10 == 0 for s in scores)
     assert shown(store, "Bellhaven of Coldwater")["score"] == 30  # owner not found
     assert shown(store, "PO box")["score"] == 50
@@ -433,29 +433,19 @@ def test_accounts_with_no_parent_and_no_bellhaven_link_are_left_alone(store, crm
 
 # ---------- views ----------
 
-def test_views_sort_by_percent_or_show_parent_plus_two(store, crm):
+def test_views_sort_by_percent(store, crm):
     go(store, crm)
     percents = lambda view: [sync.with_edits(r)["score"] for r in app.waiting(store.all(), view)]
-    assert percents("low") == sorted(percents("low"))
-    assert percents("high") == sorted(percents("low"), reverse=True)
-    matched = app.waiting(store.all(), "match")
-    assert 0 < len(matched) < 25
-    # A wrong parent, a missing account or a preserved account is never in this view.
-    assert not {r["body"]["kind"] for r in matched} & {"reparent", "create", "chow", "chow_link", "review"}
+    assert percents("high") == sorted(percents("high"), reverse=True)
+    assert percents("low") == sorted(percents("high"))
+    assert len(percents("high")) == 25
 
 
-def test_well_matched_needs_the_parent_and_two_details():
-    yes = dict.fromkeys(veracity.WEIGHTS, True)
-    assert veracity.well_matched({**yes, "name": False})
-    assert not veracity.well_matched({**yes, "parent": False})
-    assert not veracity.well_matched({**yes, "name": False, "care": False})
-
-
-def test_a_view_sends_only_what_it_shows(store, crm):
+def test_the_page_sends_every_item_it_shows(store, crm):
     go(store, crm)
-    html = app.render_page(store, view="match")
-    shown = {r["id"] for r in app.waiting(store.all(), "match")}
-    assert html.count('name="id"') == len(shown) == html.count('name="only"')
+    html = app.render_page(store)
+    assert html.count('name="id"') == 25 == html.count('name="only"')
+    assert html.index("Highest percent first") < html.index("Lowest percent first")
 
 
 def test_check_now_runs_the_daily_job_without_writing(store, crm, monkeypatch):
