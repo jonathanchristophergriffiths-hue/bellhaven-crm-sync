@@ -510,7 +510,8 @@ def test_a_view_sends_only_what_it_shows(store, crm):
 
 
 def test_check_now_runs_the_daily_job_without_writing(store, crm, monkeypatch):
-    monkeypatch.setattr(app.run, "run", lambda s, c, url: go(s, c))
+    real = run.run
+    monkeypatch.setattr(app.run, "run", lambda s, c, url: real(s, c, url, scrape=lambda _: (load("locations"), [])))
     monkeypatch.setattr(app, "schedule_line", lambda: "Runs daily.")
     sent = {}
     handler = type("H", (), {"path": "/check", "_send": lambda self, status, body="", location=None: sent.update(body=body)})()
