@@ -5,8 +5,9 @@ from . import executor, rules, veracity
 from .crm import CrmError
 
 # Items that only link or close an account have no values to type over.
-EDITABLE = {"create", "chow", "reparent", "rename", "fix_zip", "fix_details", "address", "contact_update"}
+EDITABLE = {"create", "chow", "reparent", "rename", "fix_zip", "fix_details", "address", "contact_update", "review"}
 VALUES = ["name", "billing_street", "billing_city", "billing_state", "billing_zip", "care_type", "phone"]
+ARCHIVE = {"Needs Review": "Needs Review", "Inactive": "Archive (Inactive)"}  # the CRM has no separate archive status
 
 
 def _target(proposal):
@@ -18,7 +19,8 @@ def _target(proposal):
 def planned(proposal):
     """What each editable field will be after the sync."""
     op = _target(proposal)
-    return {f: str(op["fields"].get(f, op.get("expect", {}).get(f)) or "") for f in VALUES}
+    fields = VALUES + (["status"] if proposal["kind"] == "review" else [])
+    return {f: str(op["fields"].get(f, op.get("expect", {}).get(f)) or "") for f in fields}
 
 
 def check_edits(proposal, form):
@@ -27,6 +29,10 @@ def check_edits(proposal, form):
         raise ValueError("This item has no values to edit.")
     now = planned(proposal)
     typed = rules.clean({f: form[f] for f in VALUES if f in form})
+    if "status" in now and "status" in form:
+        if form["status"] not in ARCHIVE:
+            raise ValueError("Status should be Needs Review or Archive.")
+        typed["status"] = form["status"]
     return {f: v for f, v in typed.items() if v != now[f]}
 
 

@@ -304,7 +304,8 @@ def _propose_departed(account, accounts):
              "Missing from a website is not proof of a sale or closure, so the parent stays and a person checks."],
             "Medium", [_patch(account, {"status": "Needs Review"},
                               "Not listed on the Bellhaven website. Confirm current owner or closure.")],
-            [account["account_id"]], [account], caps={"parent": veracity.NOT_LISTED})
+            [account["account_id"]], [account], caps={"parent": veracity.NOT_LISTED},
+            advice="If this customer left, archiving is recommended, so we can pull up their name if they come back.")
     different = norm.differences({"parent": successor["parent_name"], "name": successor["name"],
                                   "street": successor["billing_street"], "city": successor["billing_city"],
                                   "state": successor["billing_state"], "zip": successor["billing_zip"],

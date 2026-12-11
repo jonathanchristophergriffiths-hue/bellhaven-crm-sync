@@ -23,7 +23,7 @@ SECTIONS = [
     ]),
     ("Sync to CRM", [
         "One button writes everything on the list, then checks the website again.",
-        "Type over any value first if it is wrong. Leave out anything that should not be written.",
+        "Click Edit to fix a value first. Click Leave out for anything that should not be written.",
         "The parent cannot be typed over, because the billing rule decides it.",
     ]),
     ("Connected systems", [
@@ -40,6 +40,7 @@ SECTIONS = [
     ("Duplicates and missing facilities", [
         "Two accounts for one building: the better one stays, and the other is marked Inactive and points to it.",
         "Under Bellhaven but not on the website, with no known new owner: marked Needs Review, and the parent stays.",
+        "If a customer left, archiving is recommended, so we can pull up their name if they come back.",
     ]),
     ("Safe to run every day", [
         "Synced and left out items are remembered, so the same change never comes back.",

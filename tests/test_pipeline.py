@@ -436,3 +436,15 @@ def test_refused_write_shows_in_the_crm_log(store, crm):
     push(store, crm, about(store, "Lima")["id"])
     systems.run_log(store, crm, "x", "crm")
     assert "offline" in store.load_logs()["crm"]["problems"][0]
+
+
+def test_a_customer_who_left_can_be_archived(store, crm):
+    go(store, crm)
+    row = about(store, "No longer on the website: Bellhaven of Coldwater")
+    assert "archiving is recommended" in row["body"]["advice"]
+    values = sync.planned(row["body"])
+    assert app.save_typed(store, {row["id"]: {**values, "status": "Deleted"}})
+    assert app.save_typed(store, {row["id"]: {**values, "status": "Inactive"}}) == []
+    push(store, crm, row["id"])
+    saved = crm.get("0016PVXH4B25HWR7QE")
+    assert (saved["status"], saved["name"], saved["parent_id"]) == ("Inactive", "Bellhaven of Coldwater", BELLHAVEN)

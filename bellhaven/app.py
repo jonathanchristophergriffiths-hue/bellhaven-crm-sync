@@ -52,12 +52,17 @@ body { padding-bottom:120px }
 .bar button { width:100%; font-size:24px; font-weight:700; padding:18px; border-radius:10px; background:var(--go); border-color:var(--go); color:#fff }
 .pct { font-size:22px; font-weight:700; white-space:nowrap } .low { color:var(--no) } .mid { color:#8a5200 } .good { color:var(--go) }
 .vals th, .vals td:first-child, .vals td:last-child { white-space:nowrap; overflow-wrap:normal }
+[inert] input, [inert] select { border-color:transparent; background:none; padding-left:0; appearance:none; color:inherit; opacity:1 }
 td input { width:100%; min-width:120px; margin:1px 0; padding:4px 8px } tr.will td:first-child { border-left:3px solid var(--blue); padding-left:8px }
 button:disabled { opacity:.45; cursor:not-allowed } input { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; flex:1; min-width:180px }
 .field { display:block; margin:10px 0; max-width:440px } .field input,.field select { display:block; width:100%; margin-top:3px }
 select { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:#fff }
 .wide { flex-basis:100%; font-size:14px } .wide input { min-width:0; flex:none }
 .msg { padding:10px 14px; border-radius:6px; margin:14px 0; background:#dcefe6 } .err { background:#f9e1dd } .note { background:#fbf3dc }
+@media (max-width:640px) {
+  header { position:static } nav { flex-wrap:nowrap; overflow-x:auto; flex-basis:100% } nav a { white-space:nowrap }
+  .bar button { font-size:19px; padding:12px } .bar .in { padding:10px 20px } body { padding-bottom:90px }
+}
 """
 
 
@@ -95,8 +100,13 @@ def render_values(row, proposal, typed, open_item):
         else:
             value = escape(" ".join(after[f] for f in fields))
         lines.append(f'<tr class="{"will" if v in proposal["at_stake"] else ""}"><td>{label}</td>'
-                     f'<td>{escape(proposal["website"].get(v, "not listed"))}</td><td>{escape(now)}</td><td>{value}</td>'
+                     f'<td>{escape(proposal["website"].get(v, "not listed"))}</td><td>{escape(now)}</td><td inert>{value}</td>'
                      f'<td><b>{percent(proposal["scores"][v])}</b></td></tr>')
+    if editable and "status" in after:
+        options = "".join(f'<option value="{k}"{" selected" if k == after["status"] else ""}>{label}</option>'
+                          for k, label in sync.ARCHIVE.items())
+        lines.append(f'<tr class="will"><td>Status</td><td></td><td>{escape(old["status"])}</td><td inert>'
+                     f'<select name="{row["id"]}:status" aria-label="Status">{options}</select></td><td></td></tr>')
     return ('<div class="scroll"><table class="vals"><tr><th></th><th>Website</th><th>CRM now</th><th>After sync</th><th>Veracity</th></tr>'
             + "".join(lines) + "</table></div>")
 
@@ -141,7 +151,11 @@ def render_card(row, names, typed=None):
     if row["created_account"]:
         out.append(f'<p>{crm_link(row["created_account"], "Open the new account in the CRM")}</p>')
     if open_item:
-        out.append(f'<button class="no" formaction="/leave-out" name="one" value="{p["id"]}">Leave out</button>')
+        out.append(f'<button class="no" formaction="/leave-out" name="one" value="{p["id"]}">Leave out</button> ')
+        if p["kind"] in sync.EDITABLE:
+            out.append('<button type="button" class="edit">Edit</button>')
+        else:
+            out.append('<button type="button" disabled>Edit</button> <span class="mute">Nothing to edit. This only links accounts.</span>')
     elif row["status"] == "rejected":
         out.append(f'<button formaction="/put-back" name="one" value="{p["id"]}">Put back</button>')
     return "".join(out) + "</div>"
@@ -192,7 +206,7 @@ def render_page(store, tab="pending", extra="", message="", error="", typed=None
     elif tab in groups:
         if tab == "pending" and last:
             body.append(f'<p class="mute">Website last checked {escape(last["at"])}: {last["locations"]} communities. '
-                        "Least certain first. Type over any value to change it.</p>")
+                        "Least certain first. Click Edit to change a value.</p>")
             body += [f'<div class="msg note">{escape(w)}</div>' for w in last["warnings"]]
         body.append(render_list(groups[tab], names, typed or {}))
         if tab == "pending":
@@ -205,7 +219,11 @@ def render_page(store, tab="pending", extra="", message="", error="", typed=None
     return (f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
             f"<title>Bellhaven CRM sync</title><style>{CSS}</style><header><div class=\"in\"><h1>Bellhaven CRM sync</h1>"
             f'<nav>{tabs}</nav></div></header><main class="in">{"".join(body)}</main>'
-            "<script>document.addEventListener('submit', e => setTimeout(() => {"
+            "<script>document.addEventListener('click', e => { if (!e.target.matches('.edit')) return;"
+            "const cells = e.target.closest('.card').querySelectorAll('td[inert]');"
+            "cells.forEach(c => c.removeAttribute('inert')); e.target.disabled = true; e.target.textContent = 'Editing';"
+            "e.target.closest('.card').querySelector('td input').focus(); });"
+            "document.addEventListener('submit', e => setTimeout(() => {"
             "document.querySelectorAll('button').forEach(b => b.disabled = true);"
             "if (e.submitter && e.submitter.closest('.bar')) e.submitter.textContent = 'Syncing...'; }));</script></html>")
 
