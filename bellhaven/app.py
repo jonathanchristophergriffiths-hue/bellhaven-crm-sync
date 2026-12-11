@@ -60,7 +60,7 @@ body { padding-bottom:120px }
 .pct { font-size:22px; font-weight:700; white-space:nowrap } .low { color:var(--no) } .mid { color:#8a5200 } .good { color:var(--go) }
 .vals th, .vals td:first-child { white-space:nowrap; overflow-wrap:normal }
 [inert] input, [inert] select { border-color:transparent; background:none; padding-left:0; appearance:none; color:inherit; opacity:1 }
-td input { width:100%; min-width:120px; margin:1px 0; padding:4px 8px } .card:not(.editing) tr.same { display:none } tr.will td:first-child { border-left:3px solid var(--blue); padding-left:8px }
+td input { width:100%; min-width:120px; margin:1px 0; padding:4px 8px } tr.will td:first-child { border-left:3px solid var(--blue); padding-left:8px }
 button:disabled { opacity:.45; cursor:not-allowed } input { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; flex:1; min-width:180px }
 .field { display:block; margin:10px 0; max-width:440px } .field input,.field select { display:block; width:100%; margin-top:3px }
 select { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:#fff }
@@ -106,7 +106,7 @@ def render_values(row, proposal, typed, open_item):
             value = "".join(f'<input name="{row["id"]}:{f}" aria-label="{label} ({f})" value="{escape(after[f])}">' for f in fields)
         else:
             value = escape(" ".join(after[f] for f in fields))
-        # Only what changes is shown. Edit opens the rest.
+        # Every field is shown. The ones that change are marked with a blue bar.
         lines.append(f'<tr class="{"will" if v in proposal["at_stake"] else "same"}"><td>{label}</td>'
                      f'<td>{escape(proposal["website"].get(v, "not listed"))}</td><td>{escape(now)}</td><td inert>{value}</td></tr>')
     if editable and "status" in after:
@@ -114,10 +114,15 @@ def render_values(row, proposal, typed, open_item):
                           for k, label in sync.ARCHIVE.items())
         lines.append(f'<tr class="will"><td>Status</td><td></td><td>{escape(old["status"])}</td><td inert>'
                      f'<select name="{row["id"]}:status" aria-label="Status">{options}</select></td></tr>')
-    if not any('class="will"' in line for line in lines):
-        return ""  # it only links or closes an account, which the text above explains
-    return ('<div class="scroll"><table class="vals"><tr><th></th><th>Website</th><th>CRM now</th><th>After sync</th></tr>'
-            + "".join(lines) + "</table></div>")
+    elif old is not None:
+        status = next((op["fields"]["status"] for op in proposal["ops"] if "status" in op["fields"]), old["status"])
+        lines.append(f'<tr class="{"will" if status != old["status"] else "same"}"><td>Status</td><td></td>'
+                     f'<td>{escape(old["status"] or "")}</td><td>{escape(status or "")}</td></tr>')
+    # A change of ownership keeps the old account as it is, so this column is the new account.
+    after_label = "New account after sync" if old is not None and any(op["action"] == "create" for op in proposal["ops"]) \
+        else "After sync"
+    return ('<div class="scroll"><table class="vals"><tr><th></th><th>Website</th><th>CRM now</th>'
+            f'<th>{after_label}</th></tr>' + "".join(lines) + "</table></div>")
 
 
 def render_change(op, names):

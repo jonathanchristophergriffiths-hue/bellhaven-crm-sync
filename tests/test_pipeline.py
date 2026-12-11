@@ -464,3 +464,13 @@ def test_owner_backed_only_by_the_website_goes_on_the_recheck_list(store, crm):
     kettering = about(store, "Move to Bellhaven: Kettering")["body"]
     assert not kettering["owner"]["verified"]
     assert any(ownership.RECHECK in op["fields"].get("note", "") for op in kettering["ops"])
+
+
+def test_every_card_shows_every_field(store, crm):
+    go(store, crm)
+    html = app.render_page(store)
+    assert html.count('<table class="vals">') == 25 and "tr.same { display:none }" not in html
+    tiffin = app.render_card(about(store, "Bellhaven of Tiffin"), {})
+    assert "New account after sync" in tiffin and "Cedar Trail" in tiffin
+    duplicate = app.render_card(about(store, "Duplicate: Kettering Care Centre"), {})
+    assert "<td>Status</td>" in duplicate and "Inactive" in duplicate
