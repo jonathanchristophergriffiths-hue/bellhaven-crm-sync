@@ -26,7 +26,7 @@ Tests: `pip install pytest`, then `python -m pytest`. They use a saved copy of t
 | `normalize.py` | Makes streets, names, care labels and phones comparable |
 | `matcher.py` | Matches locations to accounts, including the billing rule |
 | `ownership.py` | Who an account belongs to, and the steps when that is unclear |
-| `veracity.py` | Active, Inactive or Look into this for each item |
+| `veracity.py` | Active, Look into this or Duplicate for each item |
 | `rules.py` | What each field depends on and how often it changes |
 | `sync.py` | Typed values, and the order things are written |
 | `executor.py` | The only code that writes to the CRM |
@@ -60,18 +60,18 @@ The sandbox has no created date, so that step points to Created Date and Account
 
 Accounts with no parent and no link to Bellhaven are listed but never changed.
 
-## Active, Inactive or Look into this
+## Active, Look into this or Duplicate
 
 Most accounts still match the website on most of their parent and child data, so each item gets a plain label instead of a percent.
 
 - **Active:** stays or becomes Active.
-- **Inactive:** a duplicate that is closed. It points to the account that is kept, so its history stays.
 - **Look into this:** not on the website, not in the CRM, Needs Review, or 3 or more of parent, name, address, care and phone out of date (`OUTDATED` in `veracity.py`).
+- **Duplicate:** two CRM accounts for one building. The extra one is marked Inactive and points to the account that is kept with `duplicate_of_account`, so its history stays. Nothing is deleted.
 
 ## Syncing
 
 - **Sync to CRM** writes everything on screen. **Sync this one** writes a single item.
-- The list can show all items, or only Active, Inactive or Look into this.
+- The list can show all items, or only Active, Look into this or Duplicate.
 
 ## What each finding does
 

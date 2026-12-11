@@ -27,9 +27,9 @@ SECTIONS = [
         *ownership.OWNER_STEPS,
     ]),
     ("SOP: current client, not on the website and no known owner", ownership.ARCHIVE_STEPS),
-    ("Active, Inactive or Look into this", [
+    ("Active, Look into this or Duplicate", [
         "Most accounts still match the website on most of their parent and child data, so they stay Active.",
-        "A duplicate that is closed is Inactive. It points to the account that is kept, so its history stays.",
+        "Duplicate: two CRM accounts for one building. The extra one is marked Inactive and points to the account that is kept, so its history stays. Nothing is deleted.",
         "Look into this: not on the website, not in the CRM, Needs Review, or 3 or more of parent, name, address, care and phone out of date.",
     ]),
     ("Sync to CRM", [

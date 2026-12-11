@@ -1,4 +1,4 @@
-"""Active, Inactive or Look into this: one plain label per item, from what the website and the CRM say.
+"""Active, Look into this or Duplicate: one plain label per item, from what the website and the CRM say.
 
 To change when an item needs a person, edit OUTDATED.
 """
@@ -8,7 +8,7 @@ LABELS = {"parent": "Parent", "name": "Name", "address": "Address", "care": "Car
 FIELDS = {"parent": ["parent_id"], "name": ["name"], "care": ["care_type"], "phone": ["phone"],
           "address": ["billing_street", "billing_city", "billing_state", "billing_zip"]}
 
-ACTIVE, INACTIVE, LOOK = "Active", "Inactive", "Look into this"
+ACTIVE, LOOK, DUPLICATE = "Active", "Look into this", "Duplicate"
 OUTDATED = 3  # this many of the 5 parent and child values out of date means a person should look
 
 
@@ -29,8 +29,8 @@ def label(proposal):
         return LOOK, "Not in the CRM"
     if "Needs Review" in statuses:
         return LOOK, "Needs Review"
-    if "Inactive" in statuses:
-        return INACTIVE, ""
+    if proposal["kind"] == "duplicate" and "Inactive" in statuses:
+        return DUPLICATE, "Closed in the CRM (Inactive)"
     outdated = [LABELS[v].lower() for v, same in proposal.get("agrees", {}).items() if not same]
     if len(outdated) >= OUTDATED:
         return LOOK, "Out of date: " + ", ".join(outdated)

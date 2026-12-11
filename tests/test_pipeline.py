@@ -283,11 +283,11 @@ def shown(store, text):
     return sync.with_edits(about(store, text))
 
 
-def test_each_item_is_active_inactive_or_look_into_this(store, crm):
+def test_each_item_is_active_look_into_this_or_duplicate(store, crm):
     go(store, crm)
     lab = lambda text: shown(store, text)["label"]
     assert lab("Bellhaven of Coldwater") == lab("Create Bellhaven of Batavia") == veracity.LOOK  # off the website / not in the CRM
-    assert lab("Duplicate: Kettering Care Centre") == veracity.INACTIVE
+    assert lab("Duplicate: Kettering Care Centre") == veracity.DUPLICATE
     assert lab("Bellhaven Crossings of Lima") == lab("PO box") == veracity.ACTIVE  # most values still match
     assert shown(store, "Create Bellhaven of Batavia")["label_why"] == "Not in the CRM"
 
@@ -300,7 +300,7 @@ def test_lots_of_outdated_values_means_look_into_this():
     assert veracity.label(three) == (veracity.LOOK, "Out of date: parent, name, phone")
 
 
-def test_list_order_is_active_then_look_into_this_then_inactive(store, crm):
+def test_list_order_is_active_then_look_into_this_then_duplicate(store, crm):
     go(store, crm)
     labels = [shown(store, r["body"]["title"])["label"] for r in app.waiting(store.all())]
     assert labels == sorted(labels, key=app.ORDER.index) and len(labels) == 34
@@ -442,7 +442,7 @@ def test_accounts_with_no_parent_and_no_bellhaven_link_are_left_alone(store, crm
 def test_each_view_shows_and_sends_only_its_items(store, crm):
     go(store, crm)
     counts = {v: len(app.waiting(store.all(), v)) for v in app.VIEWS}
-    assert counts["all"] == 34 == counts["Active"] + counts["Inactive"] + counts["look"]
+    assert counts["all"] == 34 == counts["Active"] + counts["duplicate"] + counts["look"]
     html = app.render_page(store, view="look")
     assert html.count('name="id"') == counts["look"] == html.count('name="only"')
     assert "%</span>" not in app.render_page(store)
