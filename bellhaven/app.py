@@ -27,8 +27,8 @@ FORM_KEY = secrets.token_hex(16)   # stops other websites from posting to this a
 WRITE_LOCK = threading.Lock()      # one sync at a time, so a double click cannot write twice
 KEY = f'<input type="hidden" name="key" value="{FORM_KEY}">'
 
-VIEWS = {"all": "All", "Active": "Active", "Inactive": "Inactive", "look": "Look into this"}
-ORDER = [veracity.ACTIVE, veracity.INACTIVE, veracity.LOOK]
+VIEWS = {"all": "All", "Active": "Active", "look": "Look into this", "Inactive": "Inactive"}
+ORDER = [veracity.ACTIVE, veracity.LOOK, veracity.INACTIVE]
 
 TABS = {"pending": "To sync", "applied": "Synced", "rejected": "Left out",
         "why": "Why it matters", "notes": "How it works"}
@@ -220,7 +220,7 @@ def job_status():
 
 
 def waiting(rows, view="all"):
-    """Items still to write: Active first, then Inactive, then the ones to look into."""
+    """Items still to write: Active first, then the ones to look into, then Inactive."""
     rows = [(sync.with_edits(r)["label"], r) for r in rows if r["status"] in ("pending", "failed")]
     want = {"all": None, "look": veracity.LOOK}.get(view, view)
     return [r for lab, r in sorted(rows, key=lambda x: ORDER.index(x[0])) if want in (None, lab)]

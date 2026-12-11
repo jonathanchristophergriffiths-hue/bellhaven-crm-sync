@@ -300,7 +300,7 @@ def test_lots_of_outdated_values_means_look_into_this():
     assert veracity.label(three) == (veracity.LOOK, "Out of date: parent, name, phone")
 
 
-def test_list_order_is_active_then_inactive_then_look_into_this(store, crm):
+def test_list_order_is_active_then_look_into_this_then_inactive(store, crm):
     go(store, crm)
     labels = [shown(store, r["body"]["title"])["label"] for r in app.waiting(store.all())]
     assert labels == sorted(labels, key=app.ORDER.index) and len(labels) == 34
