@@ -80,6 +80,6 @@ def sync(store, crm, ids):
                 store.decide(proposal_id, "failed", "", str(error))
         if len(later) == len(waiting):
             for proposal_id in later:
-                store.decide(proposal_id, "failed", "", "Not written. It points to another item that was not written.")
+                store.decide(proposal_id, "failed", "", "Not written. It points to another item, so sync that one first or both together.")
             return
         waiting = later

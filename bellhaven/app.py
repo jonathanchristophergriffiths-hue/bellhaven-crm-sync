@@ -21,6 +21,8 @@ FORM_KEY = secrets.token_hex(16)   # stops other websites from posting to this a
 WRITE_LOCK = threading.Lock()      # one sync at a time, so a double click cannot write twice
 KEY = f'<input type="hidden" name="key" value="{FORM_KEY}">'
 
+VIEWS = {"low": "Lowest percent first", "high": "Highest percent first", "match": "Parent + 2 details match"}
+
 TABS = {"pending": "To sync", "applied": "Synced", "rejected": "Left out", "matches": "All locations", "systems": "Systems",
         "contacts": "Contact details", "notes": "How it works"}
 
@@ -163,6 +165,7 @@ def render_card(row, names, typed=None):
     if row["created_account"]:
         out.append(f'<p>{crm_link(row["created_account"], "Open the new account in the CRM")}</p>')
     if open_item:
+        out.append(f'<button class="go" name="only" value="{p["id"]}">Sync this one</button> ')
         out.append(f'<button class="no" formaction="/leave-out" name="one" value="{p["id"]}">Leave out</button> ')
         if p["kind"] in sync.EDITABLE:
             out.append('<button type="button" class="edit">Edit</button>')
@@ -175,9 +178,11 @@ def render_card(row, names, typed=None):
 
 # ---------- pages ----------
 
-def waiting(rows):
-    """Items still to write, least certain first."""
-    return sorted((r for r in rows if r["status"] in ("pending", "failed")), key=lambda r: sync.with_edits(r)["score"])
+def waiting(rows, view="low"):
+    """Items still to write, least certain first unless another view is picked."""
+    rows = [r for r in rows if r["status"] in ("pending", "failed")
+            and (view != "match" or r["body"].get("well_matched"))]
+    return sorted(rows, key=lambda r: sync.with_edits(r)["score"], reverse=view == "high")
 
 
 def render_list(rows, names, typed):
@@ -206,7 +211,7 @@ def render_matches(matches, unlisted):
             f"{others}</table></div>")
 
 
-def render_page(store, tab="pending", extra="", message="", error="", typed=None):
+def render_page(store, tab="pending", extra="", message="", error="", typed=None, view="low"):
     rows, last = store.all(), store.last_run()
     groups = {"pending": waiting(rows), "applied": [r for r in rows if r["status"] == "applied"],
               "rejected": [r for r in rows if r["status"] == "rejected"], "matches": last["matches"] if last else []}
@@ -227,13 +232,21 @@ def render_page(store, tab="pending", extra="", message="", error="", typed=None
     elif tab in groups:
         if tab == "pending" and last:
             body.append(f'<p class="mute">Website last checked {escape(last["at"])}: {last["locations"]} communities. '
-                        "Least certain first. Click Edit to change a value.</p>")
+                        "Click Edit to change a value.</p>")
             body += [f'<div class="msg note">{escape(w)}</div>' for w in last["warnings"]]
-        body.append(render_list(groups[tab], names, typed or {}))
+        shown = groups[tab]
         if tab == "pending":
-            ids = "".join(f'<input type="hidden" name="id" value="{r["id"]}">' for r in groups[tab])
-            count = f" ({len(groups[tab])})" if groups[tab] else ""
-            body.append(f'<div class="bar"><div class="in">{ids}<button>Sync to CRM{count}</button></div></div>')
+            shown = waiting(rows, view)
+            body.append("<nav>" + "".join(f'<a href="/?view={v}" class="{"on" if v == view else ""}">{label} ({len(waiting(rows, v))})</a>'
+                                          for v, label in VIEWS.items()) + "</nav>")
+        body.append(render_list(shown, names, typed or {}))
+        if tab == "pending":
+            # Only the items on screen are sent, so a view can be synced by itself.
+            ids = "".join(f'<input type="hidden" name="id" value="{r["id"]}">' for r in shown)
+            count = f" ({len(shown)})" if shown else ""
+            label = "Sync these to CRM" if view == "match" else "Sync to CRM"
+            body.append(f'<div class="bar"><div class="in"><input type="hidden" name="view" value="{view}">{ids}'
+                        f'<button>{label}{count}</button></div></div>')
         body.append("</form>")
     else:
         body.append(extra)
@@ -289,7 +302,7 @@ def sync_now(store, crm, ids):
         run.run(store, crm, config.BASE_URL)
     except (ScrapeError, CrmError, ValueError) as problem:
         error = f"{error} The list could not be refreshed: {problem}".strip()
-    return f"{written} written to the CRM and checked. The website was checked again." if written else "List is up to date.", error
+    return f"{written} written to the CRM and checked. The website was checked again." if written else "" if error else "List is up to date.", error
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -307,7 +320,9 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path != "/":
             return self._send(404, "Not found")
-        tab = parse_qs(url.query).get("tab", ["pending"])[0]
+        query = parse_qs(url.query)
+        tab, view = query.get("tab", ["pending"])[0], query.get("view", ["low"])[0]
+        view = view if view in VIEWS else "low"
         tab = tab if tab in TABS else "pending"
         store = Store(config.DB_PATH)
         try:
@@ -316,7 +331,7 @@ class Handler(BaseHTTPRequestHandler):
                 extra = systems.page(store, FORM_KEY)
             if tab == "contacts":
                 extra = contacts.page(store, Crm(config.BASE_URL, config.TOKEN), FORM_KEY)
-            self._send(200, render_page(store, tab, extra))
+            self._send(200, render_page(store, tab, extra, view=view))
         except CrmError as error:
             self._send(502, f"Could not read the CRM: {escape(str(error))}")
         finally:
@@ -340,12 +355,14 @@ class Handler(BaseHTTPRequestHandler):
     def _act(self, store, crm, form, fields):
         item = store.get(form.get("one", ""))
         if self.path == "/sync":
-            typed = typed_values(form)
-            problems = save_typed(store, typed)
+            typed, view = typed_values(form), form.get("view") if form.get("view") in VIEWS else "low"
+            ids = [form["only"]] if "only" in form else fields.get("id", [])
+            problems = save_typed(store, {i: v for i, v in typed.items() if i in ids})
+            save_typed(store, {i: v for i, v in typed.items() if i not in ids})  # kept, but they cannot block this sync
             if problems:  # nothing is written until every typed value is usable
-                return self._send(400, render_page(store, error="Nothing was written. " + " ".join(problems), typed=typed))
-            message, error = sync_now(store, crm, fields.get("id", []))
-            return self._send(200, render_page(store, message=message, error=error))
+                return self._send(400, render_page(store, error="Nothing was written. " + " ".join(problems), typed=typed, view=view))
+            message, error = sync_now(store, crm, ids)
+            return self._send(200, render_page(store, message=message, error=error, view=view))
         if self.path == "/leave-out":
             save_typed(store, typed_values(form))
             if item and item["status"] in ("pending", "failed"):

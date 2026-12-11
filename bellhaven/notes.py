@@ -34,7 +34,8 @@ SECTIONS = [
         "These are scores from rules, used to decide what to look at first. They are not measured odds.",
     ]),
     ("Sync to CRM", [
-        "One button writes everything on the list, then checks the website again.",
+        "The big button writes everything shown, then checks the website again. Sync this one writes a single item.",
+        "Sort by percent, or show only the items where the parent and at least two of name, address and care match.",
         "Click Edit to fix a value first. Click Leave out for anything that should not be written.",
         "The parent cannot be typed over, because the billing rule decides it.",
     ]),

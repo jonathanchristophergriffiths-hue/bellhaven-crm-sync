@@ -23,6 +23,11 @@ def agreement(location, account):
     return out
 
 
+def well_matched(agrees):
+    """The parent and at least two of name, address and care are the same in both systems."""
+    return agrees["parent"] and sum(agrees[v] for v in ("name", "address", "care")) >= 2
+
+
 def score(agrees, caps=None):
     """Percent for each variable. The more that matches, the higher every score gets.
 

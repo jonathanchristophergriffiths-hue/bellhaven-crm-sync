@@ -476,3 +476,30 @@ def test_accounts_with_no_parent_and_no_bellhaven_link_are_left_alone(store, crm
     assert len(alone) == 18
     push_all(store, crm)
     assert before == {i: crm.get(i) for i in alone}
+
+
+# ---------- views ----------
+
+def test_views_sort_by_percent_or_show_parent_plus_two(store, crm):
+    go(store, crm)
+    percents = lambda view: [sync.with_edits(r)["score"] for r in app.waiting(store.all(), view)]
+    assert percents("low") == sorted(percents("low"))
+    assert percents("high") == sorted(percents("low"), reverse=True)
+    matched = app.waiting(store.all(), "match")
+    assert 0 < len(matched) < 25
+    # A wrong parent, a missing account or a preserved account is never in this view.
+    assert not {r["body"]["kind"] for r in matched} & {"reparent", "create", "chow", "chow_link", "review"}
+
+
+def test_well_matched_needs_the_parent_and_two_details():
+    yes = dict.fromkeys(veracity.WEIGHTS, True)
+    assert veracity.well_matched({**yes, "name": False})
+    assert not veracity.well_matched({**yes, "parent": False})
+    assert not veracity.well_matched({**yes, "name": False, "care": False})
+
+
+def test_a_view_sends_only_what_it_shows(store, crm):
+    go(store, crm)
+    html = app.render_page(store, view="match")
+    shown = {r["id"] for r in app.waiting(store.all(), "match")}
+    assert html.count('name="id"') == len(shown) == html.count('name="only"')

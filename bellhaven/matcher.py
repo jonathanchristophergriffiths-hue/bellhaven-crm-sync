@@ -99,7 +99,7 @@ def _proposal(kind, title, why, confidence, ops, key, accounts=(), location=None
     written = {f for op in ops for f in op["fields"]}
     at_stake = [v for v in scores if not agrees[v] and written & set(veracity.FIELDS[v])]
     return {
-        "scores": scores, "at_stake": at_stake, "website": _website_values(location),
+        "well_matched": veracity.well_matched(agrees), "scores": scores, "at_stake": at_stake, "website": _website_values(location),
         "id": digest, "kind": kind, "title": title, "why": why, "confidence": confidence,
         "advice": advice, "owner": owner, "ops": ops, "depends_on": depends_on,
         "source_url": location["url"] if location else "",

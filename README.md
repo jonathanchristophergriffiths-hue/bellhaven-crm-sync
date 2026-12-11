@@ -56,6 +56,11 @@ Accounts with no parent and no link to Bellhaven are listed but never changed.
 
 Each variable gets a percent. The more the website and CRM agree, the higher every percent goes, and the parent counts most (40, then address 25, name 20, care 10, phone 5). An item's percent is its weakest value that would be written. These are rule-based scores for deciding what to look at first, not measured odds.
 
+## Syncing
+
+- **Sync to CRM** writes everything on screen. **Sync this one** writes a single item.
+- The list can be sorted by percent, or narrowed to items where the parent and at least two of name, address and care match.
+
 ## What each finding does
 
 | Finding | Action |
