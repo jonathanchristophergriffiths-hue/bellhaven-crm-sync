@@ -27,7 +27,7 @@ KEY = f'<input type="hidden" name="key" value="{FORM_KEY}">'
 
 VIEWS = {"low": "Lowest percent first", "high": "Highest percent first", "match": "Parent + 2 details match"}
 
-TABS = {"pending": "To sync", "applied": "Synced", "rejected": "Left out", "matches": "All locations", "systems": "Systems",
+TABS = {"pending": "To sync", "applied": "Synced", "rejected": "Left out", "systems": "Systems",
         "why": "Why it matters", "notes": "How it works"}
 
 CSS = """
@@ -201,29 +201,10 @@ def render_list(rows, names, typed):
     return f'<form method="post" action="/sync">{KEY}<button disabled hidden></button>{cards}'
 
 
-def render_matches(matches, unlisted):
-    kinds = {}
-    for m in [*matches, *unlisted]:
-        kind = m["result"].split(":")[0]
-        kinds[kind] = kinds.get(kind, 0) + 1
-    totals = "".join(f"<li><b>{count}</b> {escape(kind)}</li>" for kind, count in kinds.items())
-    others = "".join(f'<tr><td>{crm_link(m["account_id"], m["account"])}</td><td>{escape(m["result"])}</td></tr>' for m in unlisted)
-    lines = "".join(
-        f'<tr><td><a href="{escape(m["url"])}" target="_blank" rel="noreferrer">{escape(m["location"])}</a></td>'
-        f'<td>{crm_link(m["account_id"], m["account"]) if m["account_id"] else "none"}</td>'
-        f'<td>{escape(m["result"])}</td><td>{escape(", ".join(m.get("differences", [])) or "none")}</td></tr>'
-        for m in matches)
-    return (f'<div class="card"><ul>{totals}</ul></div>'
-            '<div class="card scroll"><table><tr><th>Website</th><th>CRM account at last check</th><th>Result</th>'
-            f"<th>Parent, name, address or care that differs</th></tr>{lines}</table></div>"
-            '<h2>In the CRM, not on the website</h2><div class="card scroll"><table><tr><th>CRM account</th><th>Result</th></tr>'
-            f"{others}</table></div>")
-
-
 def render_page(store, tab="pending", extra="", message="", error="", typed=None, view="low"):
     rows, last = store.all(), store.last_run()
     groups = {"pending": waiting(rows), "applied": [r for r in rows if r["status"] == "applied"],
-              "rejected": [r for r in rows if r["status"] == "rejected"], "matches": last["matches"] if last else []}
+              "rejected": [r for r in rows if r["status"] == "rejected"]}
     names = {a["id"]: a["name"] for r in rows for a in r["body"]["accounts"]}
     for r in rows:
         for op in r["body"]["ops"]:
@@ -236,9 +217,7 @@ def render_page(store, tab="pending", extra="", message="", error="", typed=None
         body.append(f'<div class="msg">{escape(message)}</div>')
     if error:
         body.append(f'<div class="msg err" role="alert">{escape(error)}</div>')
-    if tab == "matches":
-        body.append(render_matches(groups["matches"], last.get("unlisted", []) if last else []))
-    elif tab in groups:
+    if tab in groups:
         if tab == "pending" and last:
             body.append(f'<p class="mute">Website last checked {escape(last["at"])}: {last["locations"]} communities. '
                         "Click Edit to change a value.</p>")
