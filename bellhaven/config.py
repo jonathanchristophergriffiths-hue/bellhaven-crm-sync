@@ -24,6 +24,9 @@ DB_PATH = Path(os.environ.get("BELLHAVEN_DB", ROOT / "data" / "review.db"))
 # The parent account this pipeline keeps in sync.
 PARENT_NAME = "Bellhaven Senior Living (Parent Account)"
 
+# People allowed to approve a write, separated by commas.
+REVIEWERS = [r.strip() for r in os.environ.get("BELLHAVEN_REVIEWERS", "").split(",") if r.strip()]
+
 
 def require():
     if not BASE_URL or not TOKEN:

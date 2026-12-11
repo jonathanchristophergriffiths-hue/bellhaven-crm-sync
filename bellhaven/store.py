@@ -12,7 +12,9 @@ CREATE TABLE IF NOT EXISTS proposals (
     message TEXT NOT NULL DEFAULT '',
     created_account TEXT NOT NULL DEFAULT '',
     first_seen TEXT NOT NULL,
-    decided_at TEXT NOT NULL DEFAULT ''
+    decided_at TEXT NOT NULL DEFAULT '',
+    reviewer TEXT NOT NULL DEFAULT '',
+    checks TEXT NOT NULL DEFAULT '[]'  -- the two verification passes from gate.py
 );
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY, at TEXT NOT NULL, summary TEXT NOT NULL
@@ -31,6 +33,10 @@ class Store:
         self.db = sqlite3.connect(path, timeout=30)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        have = {r["name"] for r in self.db.execute("PRAGMA table_info(proposals)")}
+        for column, default in (("reviewer", "''"), ("checks", "'[]'")):  # older database files
+            if column not in have:
+                self.db.execute(f"ALTER TABLE proposals ADD COLUMN {column} TEXT NOT NULL DEFAULT {default}")
 
     def close(self):
         self.db.close()
@@ -71,12 +77,13 @@ class Store:
 
     @staticmethod
     def _row(row):
-        return {**dict(row), "body": json.loads(row["body"])}
+        return {**dict(row), "body": json.loads(row["body"]), "checks": json.loads(row["checks"])}
 
-    def decide(self, proposal_id, status, reason="", message=""):
+    def decide(self, proposal_id, status, reason="", message="", reviewer="", checks=()):
         with self.db:
-            self.db.execute("UPDATE proposals SET status = ?, reason = ?, message = ?, decided_at = ? WHERE id = ?",
-                            (status, reason, message, now(), proposal_id))
+            self.db.execute("UPDATE proposals SET status = ?, reason = ?, message = ?, reviewer = ?, checks = ?, "
+                            "decided_at = ? WHERE id = ?",
+                            (status, reason, message, reviewer, json.dumps(list(checks)), now(), proposal_id))
 
     def remember_created(self, proposal_id, account_id):
         """Saved right after a create, so a retry never creates a second account."""
