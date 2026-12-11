@@ -283,24 +283,15 @@ def shown(store, text):
     return sync.with_edits(about(store, text))
 
 
-def test_each_item_is_active_look_into_this_or_duplicate(store, crm):
+def test_each_item_shows_the_status_it_ends_up_with(store, crm):
     go(store, crm)
     lab = lambda text: shown(store, text)["label"]
-    assert lab("Bellhaven of Coldwater") == lab("Create Bellhaven of Batavia") == veracity.LOOK  # off the website / not in the CRM
+    assert lab("Create Bellhaven of Batavia") == lab("Bellhaven Crossings of Lima") == lab("Kettering Senior Campus") == veracity.ACTIVE
+    assert lab("Bellhaven of Coldwater") == lab("Bellhaven Care Center of Alliance") == veracity.REVIEW
     assert lab("Duplicate: Kettering Care Centre") == veracity.DUPLICATE
-    assert lab("Bellhaven Crossings of Lima") == lab("PO box") == veracity.ACTIVE  # most values still match
-    assert shown(store, "Create Bellhaven of Batavia")["label_why"] == "Not in the CRM"
 
 
-def test_lots_of_outdated_values_means_look_into_this():
-    base = {"kind": "fix_details", "website": {"name": "x"}, "ops": [{"fields": {}}]}
-    two = dict(base, agrees={"parent": False, "name": False, "address": True, "care": True, "phone": True})
-    three = dict(base, agrees={**two["agrees"], "phone": False})
-    assert veracity.label(two)[0] == veracity.ACTIVE
-    assert veracity.label(three) == (veracity.LOOK, "Out of date: parent, name, phone")
-
-
-def test_list_order_is_active_then_look_into_this_then_duplicate(store, crm):
+def test_list_order_is_active_then_review_then_duplicate(store, crm):
     go(store, crm)
     labels = [shown(store, r["body"]["title"])["label"] for r in app.waiting(store.all())]
     assert labels == sorted(labels, key=app.ORDER.index) and len(labels) == 34
@@ -442,9 +433,9 @@ def test_accounts_with_no_parent_and_no_bellhaven_link_are_left_alone(store, crm
 def test_each_view_shows_and_sends_only_its_items(store, crm):
     go(store, crm)
     counts = {v: len(app.waiting(store.all(), v)) for v in app.VIEWS}
-    assert counts["all"] == 34 == counts["Active"] + counts["duplicate"] + counts["look"]
-    html = app.render_page(store, view="look")
-    assert html.count('name="id"') == counts["look"] == html.count('name="only"')
+    assert counts["all"] == 34 == counts["Active"] + counts["duplicate"] + counts["review"]
+    html = app.render_page(store, view="review")
+    assert html.count('name="id"') == counts["review"] == html.count('name="only"')
     assert "%</span>" not in app.render_page(store)
 
 

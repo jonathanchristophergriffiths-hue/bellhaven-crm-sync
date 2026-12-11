@@ -27,14 +27,15 @@ SECTIONS = [
         *ownership.OWNER_STEPS,
     ]),
     ("SOP: current client, not on the website and no known owner", ownership.ARCHIVE_STEPS),
-    ("Active, Look into this or Duplicate", [
+    ("Active, Needs Review or Duplicate", [
         "Most accounts still match the website on most of their parent and child data, so they stay Active.",
         "Duplicate: two CRM accounts for one building. The extra one is marked Inactive and points to the account that is kept, so its history stays. Nothing is deleted.",
-        "Look into this: not on the website, not in the CRM, Needs Review, or 3 or more of parent, name, address, care and phone out of date.",
+        "Each card shows the status the account ends up with. New accounts and accounts on the website are Active.",
+        "Needs Review: not on the website and no owner found, or a duplicate that still has open AR.",
     ]),
     ("Sync to CRM", [
         "The big button writes everything shown, then checks the website again. Sync this one writes a single item.",
-        "Show all, or only Active, Inactive or Look into this. The button writes only what is shown.",
+        "Show all, or only Active, Needs Review or Duplicate. The button writes only what is shown.",
         "Click Edit to fix a value first. Click Leave out for anything that should not be written.",
         "The parent cannot be typed over, because the billing rule decides it.",
     ]),

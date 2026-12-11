@@ -27,8 +27,8 @@ FORM_KEY = secrets.token_hex(16)   # stops other websites from posting to this a
 WRITE_LOCK = threading.Lock()      # one sync at a time, so a double click cannot write twice
 KEY = f'<input type="hidden" name="key" value="{FORM_KEY}">'
 
-VIEWS = {"all": "All", "Active": "Active", "look": "Look into this", "duplicate": "Duplicate"}
-ORDER = [veracity.ACTIVE, veracity.LOOK, veracity.DUPLICATE]
+VIEWS = {"all": "All", "Active": "Active", "review": "Needs Review", "duplicate": "Duplicate"}
+ORDER = [veracity.ACTIVE, veracity.REVIEW, veracity.DUPLICATE]
 
 TABS = {"pending": "To sync", "applied": "Synced", "rejected": "Left out",
         "why": "Why it matters", "notes": "How it works"}
@@ -79,7 +79,7 @@ def crm_link(account_id, text=None):
 
 
 def label(proposal):
-    color = {veracity.ACTIVE: "good", veracity.DUPLICATE: "mute", veracity.LOOK: "low"}[proposal["label"]]
+    color = {veracity.ACTIVE: "good", veracity.DUPLICATE: "mute", veracity.REVIEW: "low"}[proposal["label"]]
     why = f'<small>{escape(proposal["label_why"])}</small>' if proposal["label_why"] else ""
     return f'<span class="label {color}">{escape(proposal["label"])}{why}</span>'
 
@@ -172,7 +172,7 @@ def render_card(row, names, typed=None):
     if p["advice"] and open_item:
         out.append(f'<div class="msg note">{escape(p["advice"])}</div>')
     if p.get("owner"):
-        out.append(render_owner(p["owner"], p["label"] == veracity.LOOK))
+        out.append(render_owner(p["owner"], p["label"] == veracity.REVIEW or not p["owner"]["verified"]))
     out.append(render_values(row, p, typed or {}, open_item))
     links = f' · <a href="{escape(p["source_url"])}" target="_blank" rel="noreferrer">Website page</a>' if p["source_url"] else ""
     out.append("<details><summary>Evidence and exact changes</summary>" + "".join(render_change(op, names) for op in p["ops"])
@@ -220,9 +220,9 @@ def job_status():
 
 
 def waiting(rows, view="all"):
-    """Items still to write: Active first, then the ones to look into, then duplicates."""
+    """Items still to write: Active first, then Needs Review, then duplicates."""
     rows = [(sync.with_edits(r)["label"], r) for r in rows if r["status"] in ("pending", "failed")]
-    want = {"all": None, "look": veracity.LOOK, "duplicate": veracity.DUPLICATE}.get(view, view)
+    want = {"all": None, "review": veracity.REVIEW, "duplicate": veracity.DUPLICATE}.get(view, view)
     return [r for lab, r in sorted(rows, key=lambda x: ORDER.index(x[0])) if want in (None, lab)]
 
 
