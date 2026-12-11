@@ -321,19 +321,20 @@ def shown(store, text):
 
 def test_parent_counts_most_and_more_matches_mean_higher_scores():
     same = dict.fromkeys(veracity.WEIGHTS, True)
-    drop = {v: veracity.score({**same, v: False})["care" if v != "care" else "name"] for v in veracity.WEIGHTS}
+    drop = {v: veracity.percent({**same, v: 0}) for v in same}
     assert min(drop, key=drop.get) == "parent"
-    one_off = veracity.score({**same, "name": False})
-    two_off = veracity.score({**same, "name": False, "address": False})
-    assert all(one_off[v] > two_off[v] for v in veracity.WEIGHTS)
+    assert veracity.percent({**same, "name": 0}) > veracity.percent({**same, "name": 0, "address": 0})
 
 
 def test_least_certain_is_first(store, crm):
     go(store, crm)
     scores = [sync.with_edits(r)["score"] for r in app.waiting(store.all())]
     assert scores == sorted(scores) and len(scores) == 25
-    assert shown(store, "PO box")["scores"]["address"] == veracity.PO_BOX
-    assert shown(store, "Bellhaven of Coldwater")["score"] < shown(store, "Create Bellhaven of Batavia")["score"]
+    assert all(s % 10 == 0 for s in scores)
+    assert shown(store, "Bellhaven of Coldwater")["score"] == 30  # owner not found
+    assert shown(store, "PO box")["score"] == 50
+    assert shown(store, "Move to Bellhaven: Kettering")["score"] == 60  # only the address agrees
+    assert shown(store, "Create Bellhaven of Batavia")["score"] == 90  # good data the CRM does not have yet
 
 
 def test_typed_value_is_written_and_survives_a_daily_run(store, crm):
@@ -342,7 +343,7 @@ def test_typed_value_is_written_and_survives_a_daily_run(store, crm):
     values = {**sync.planned(row["body"]), "phone": "513-555-0102"}
     assert app.save_typed(store, {row["id"]: values}) == []
     go(store, crm)
-    assert shown(store, "Create Bellhaven of Batavia")["scores"]["phone"] == veracity.BY_HAND
+    assert shown(store, "Create Bellhaven of Batavia")["ops"][0]["fields"]["phone"] == "(513) 555-0102"
     push(store, crm, row["id"])
     assert crm.get(store.get(row["id"])["created_account"])["phone"] == "(513) 555-0102"
 
@@ -438,10 +439,46 @@ def test_refused_write_shows_in_the_crm_log(store, crm):
     assert "offline" in store.load_logs()["crm"]["problems"][0]
 
 
+COLDWATER = "0016PVXH4B25HWR7QE"
+
+
+def test_not_a_current_client_is_archived_and_a_current_one_is_called(store, crm):
+    go(store, crm)
+    body = about(store, "website: Bellhaven of Coldwater")["body"]
+    assert body["ops"][0]["fields"]["status"] == "Inactive" and "archiving" in body["advice"]
+    crm.rows[COLDWATER]["lifetime_revenue"] = 500
+    go(store, crm)
+    body = about(store, "website: Bellhaven of Coldwater")["body"]
+    assert body["ops"][0]["fields"]["status"] == "Needs Review" and "Call" in body["advice"]
+    crm.rows[COLDWATER]["outstanding_ar"] = 50
+    go(store, crm)
+    row = about(store, "website: Bellhaven of Coldwater")
+    assert "open AR" in app.save_typed(store, {row["id"]: {**sync.planned(row["body"]), "status": "Inactive"}})[0]
+
+
+@pytest.mark.parametrize("revenue,call", [(500, True), (0, False)])
+def test_a_customer_who_moved_keeps_their_account(store, crm, revenue, call):
+    """New street, city and phone. The name, care and administrator did not change."""
+    crm.rows[WOOSTER]["lifetime_revenue"] = revenue
+    account = crm.get(WOOSTER)
+    crm.contacts = lambda: [{"account_id": WOOSTER, "name": "Jo Hale", "title": "Administrator", "is_active": True}]
+    locations = load("locations")
+    home = next(l for l in locations if normalize.street(l["street"]) == normalize.street(account["billing_street"]))
+    home.update(street="9 New Rd", city="Dublin", state="OH", zip="43016", phone="(614) 555-0100",
+                administrator="Jo Hale")
+    go(store, crm, locations)
+    assert not any(r["body"]["title"] == f"Create {home['name']}" for r in store.all())
+    row = next(r for r in pending(store, "fix_details"))
+    assert row["body"]["accounts"][0]["id"] == account["account_id"]
+    assert ("Call" in row["body"]["advice"]) == call
+    push(store, crm, row["id"])
+    saved = crm.get(account["account_id"])
+    assert (saved["billing_street"], saved["billing_zip"], saved["phone"]) == ("9 New Rd", "43016", "(614) 555-0100")
+
+
 def test_a_customer_who_left_can_be_archived(store, crm):
     go(store, crm)
     row = about(store, "No longer on the website: Bellhaven of Coldwater")
-    assert "archiving is recommended" in row["body"]["advice"]
     values = sync.planned(row["body"])
     assert app.save_typed(store, {row["id"]: {**values, "status": "Deleted"}})
     assert app.save_typed(store, {row["id"]: {**values, "status": "Inactive"}}) == []

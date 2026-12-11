@@ -17,7 +17,7 @@ SECTIONS = [
         "Confident match: everything agrees, so nothing changes.",
         "Match, needs a fix: the right account, but the parent, name, address, zip or care is wrong, or it has duplicates.",
         "No CRM account: the location is on the website only, so one is created.",
-        "Under Bellhaven, not on the website: sold if another owner has an account there, otherwise Needs Review.",
+        "Under Bellhaven, not on the website: sold if another owner has an account there, archived if it is not a current client, and Needs Review if it is.",
     ]),
     ("SOP: the website and CRM name different parents", [
         "The app looks for a second detail besides the address: name, phone or administrator.",
@@ -26,12 +26,10 @@ SECTIONS = [
     ]),
     ("SOP: not on the website and no known owner", ownership.ARCHIVE_STEPS),
     ("Veracity percent", [
-        "Each variable gets a percent for how likely its value is to be true.",
-        "The more the website and the CRM agree, the higher every percent goes.",
-        "The parent counts most (40), then address (25), name (20), care (10) and phone (5).",
-        "A value only one system has starts at 50%. A value typed in by hand gets 90%.",
-        "An item's percent is its weakest value that would be written. The lowest are at the top.",
-        "These are scores from rules, used to decide what to look at first. They are not measured odds.",
+        "Each item gets one percent, rounded to the nearest 10. The parent counts most (40), then address (25), name (20), care (10) and phone (5).",
+        "Data that is on the website but not in the CRM yet is still good data, so it scores high.",
+        "Owner not found is 30. A PO box against a street address is 50. An owner backed only by the address is 60.",
+        "Nothing goes above 90. These are scores from rules, not measured odds.",
     ]),
     ("Sync to CRM", [
         "The big button writes everything shown, then checks the website again. Sync this one writes a single item.",
@@ -50,10 +48,13 @@ SECTIONS = [
         "No revenue history, or no open AR: the existing account moves directly.",
         "If the new owner already has an account at that address, the old one links to it. Sandusky is the example.",
     ]),
-    ("Duplicates and missing facilities", [
+    ("Customers who moved or left", [
+        "Moved: the name and at least two past details still match, so the same account is updated.",
+        "If they are a current client, the app says to call first and ask if their address or phone changed.",
+        "Current client means active, with revenue or open AR.",
+    ]),
+    ("Duplicates", [
         "Two accounts for one building: the better one stays, and the other is marked Inactive and points to it.",
-        "Under Bellhaven but not on the website, with no known new owner: marked Needs Review, and the parent stays.",
-        "If a customer left, archiving is recommended, so we can pull up their name if they come back.",
     ]),
     ("Safe to run every day", [
         "Synced and left out items are remembered, so the same change never comes back.",

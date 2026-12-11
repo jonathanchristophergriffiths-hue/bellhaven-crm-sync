@@ -32,12 +32,14 @@ def check_edits(proposal, form):
     if "status" in now and "status" in form:
         if form["status"] not in ARCHIVE:
             raise ValueError("Status should be Needs Review or Archive.")
+        if form["status"] == "Inactive" and float(_target(proposal)["expect"].get("outstanding_ar") or 0) > 0:
+            raise ValueError("This account has open AR, so billing has to settle it before it is archived.")
         typed["status"] = form["status"]
     return {f: v for f, v in typed.items() if v != now[f]}
 
 
 def with_edits(row):
-    """The proposal with typed values put in and its scores updated."""
+    """The proposal with typed values put in and its percent worked out."""
     proposal = copy.deepcopy(row["body"])
     edits = row["edits"]
     if edits:
@@ -50,10 +52,10 @@ def with_edits(row):
             op["before"] = {f: op["expect"].get(f) for f in op["fields"] if f != "note"}
         for variable, fields in veracity.FIELDS.items():
             if set(fields) & set(edits):
-                proposal["scores"][variable] = veracity.BY_HAND
+                proposal["credits"][variable] = veracity.FROM_WEBSITE
                 if variable not in proposal["at_stake"]:
                     proposal["at_stake"].append(variable)
-    proposal["score"] = veracity.overall(proposal["scores"], proposal["at_stake"])
+    proposal["score"] = veracity.percent(proposal["credits"], proposal["cap"])
     return proposal
 
 

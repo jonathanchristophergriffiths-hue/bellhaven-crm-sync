@@ -1,4 +1,4 @@
-"""How likely each value is to be true, from how much the website and the CRM agree.
+"""How likely an item is to be right, from how much the website and the CRM agree.
 
 These are rule-based scores for putting the least certain items first. They are not
 measured probabilities. To change how much a variable counts, edit WEIGHTS.
@@ -10,9 +10,15 @@ LABELS = {"parent": "Parent", "name": "Name", "address": "Address", "care": "Car
 FIELDS = {"parent": ["parent_id"], "name": ["name"], "care": ["care_type"], "phone": ["phone"],
           "address": ["billing_street", "billing_city", "billing_state", "billing_zip"]}
 
-BY_HAND = 90       # typed in by a person
-PO_BOX = 50        # the PO box and the street address could both be right
-NOT_LISTED = 25    # the website no longer backs this parent
+# How much of its weight a value earns
+FROM_WEBSITE = 0.9  # the website or a person supplied it, and the CRM had nothing to compare
+REPLACED = 0.75     # the website and the CRM disagree
+
+# The highest percent an item can get when something important is unclear
+OWNER_NOT_FOUND = 30
+PO_BOX = 50         # the PO box and the street address could both be right
+CHECK_OWNER = 60    # only the address ties the account to Bellhaven
+NEVER_CERTAIN = 90
 
 
 def agreement(location, account):
@@ -28,20 +34,8 @@ def well_matched(agrees):
     return agrees["parent"] and sum(agrees[v] for v in ("name", "address", "care")) >= 2
 
 
-def score(agrees, caps=None):
-    """Percent for each variable. The more that matches, the higher every score gets.
-
-    A value both systems share:    80 to 99
-    A value they disagree on:      50 to 90
-    """
-    support = sum(WEIGHTS[v] for v, same in agrees.items() if same) / sum(WEIGHTS.values())
-    scores = {v: round(80 + 19 * support) if same else round(50 + 40 * support) for v, same in agrees.items()}
-    return {v: min(s, (caps or {}).get(v, 100)) for v, s in scores.items()}
-
-
-def overall(scores, at_stake):
-    """One number for the whole item: its weakest value that would be written.
-    If no value changes (a link or a status), the weighted average."""
-    if at_stake:
-        return min(scores[v] for v in at_stake)
-    return round(sum(scores[v] * WEIGHTS[v] for v in scores) / sum(WEIGHTS.values()))
+def percent(credits, cap=NEVER_CERTAIN):
+    """One percent for the whole item, rounded to the nearest 10. Good data from the website
+    scores high even when the CRM has no account yet. An owner nobody can find scores low."""
+    earned = 100 * sum(WEIGHTS[v] * credit for v, credit in credits.items()) / sum(WEIGHTS.values())
+    return min(int(earned / 10 + 0.5) * 10, cap)

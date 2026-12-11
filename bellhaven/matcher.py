@@ -34,6 +34,11 @@ def billing_locked(account):
     return money(account, "lifetime_revenue") > 0 and money(account, "outstanding_ar") > 0
 
 
+def current_client(account):
+    """Active, and has paid us or owes us. The CRM has no better sign of who is a client today."""
+    return account["status"] == "Active" and (money(account, "lifetime_revenue") > 0 or money(account, "outstanding_ar") > 0)
+
+
 def settled(account):
     """Already resolved as a duplicate or a change of ownership."""
     return bool(account.get("duplicate_of_account") or account.get("chow_current_account"))
@@ -81,25 +86,39 @@ def evidence(location, account, contacts):
     ]
 
 
+def find_moved(location, accounts, contacts):
+    """The same customer after a move: the same name and at least two past details that did not change."""
+    found = []
+    for a in accounts:
+        s = signals(location, a, contacts[a["account_id"]])
+        same = [s["street"], s["phone"], s["administrator"], a["care_type"] in norm.care(location["care"])]
+        if s["name"] and sum(same) >= 2:
+            found.append(a)
+    return found if len(found) == 1 else []  # two possible customers is a guess, so neither is used
+
+
 # ---------- building proposals ----------
 
+CALL = "Current client. Call and ask if their address or phone changed before syncing."
+
 FIX_LABELS = {"parent_id": "wrong parent", "name": "old name", "billing_street": "address", "billing_zip": "zip",
-              "care_type": "care type"}
+              "care_type": "care type", "phone": "phone"}
 
 
 def _proposal(kind, title, why, confidence, ops, key, accounts=(), location=None,
-              contacts=None, depends_on=None, advice="", agrees=None, caps=None, owner=None):
+              contacts=None, depends_on=None, advice="", agrees=None, credit=veracity.REPLACED,
+              cap=veracity.NEVER_CERTAIN, owner=None):
     # The id comes from the decision itself, not from the evidence, so a decided
     # item keeps its id on every later run and is never proposed again.
     digest = hashlib.sha256(json.dumps([kind, *key]).encode()).hexdigest()[:16]
     contacts = contacts or {}
     if agrees is None:
         agrees = veracity.agreement(location, accounts[0]) if location and accounts else dict.fromkeys(veracity.WEIGHTS, False)
-    scores = veracity.score(agrees, caps)
+    credits = {v: 1 if same else credit for v, same in agrees.items()}
     written = {f for op in ops for f in op["fields"]}
-    at_stake = [v for v in scores if not agrees[v] and written & set(veracity.FIELDS[v])]
+    at_stake = [v for v in credits if not agrees[v] and written & set(veracity.FIELDS[v])]
     return {
-        "well_matched": veracity.well_matched(agrees), "scores": scores, "at_stake": at_stake, "website": _website_values(location),
+        "well_matched": veracity.well_matched(agrees), "credits": credits, "cap": cap, "at_stake": at_stake, "website": _website_values(location),
         "id": digest, "kind": kind, "title": title, "why": why, "confidence": confidence,
         "advice": advice, "owner": owner, "ops": ops, "depends_on": depends_on,
         "source_url": location["url"] if location else "",
@@ -181,7 +200,8 @@ def _propose_create(location, accounts, parent, contacts):
     return _proposal(
         "create", f"Create {location['name']}", why, "Medium" if near else "High",
         [_create(location, parent, f"Created from the Bellhaven website: {location['url']}")],
-        _place_key(location), near, location, contacts, agrees=dict.fromkeys(veracity.WEIGHTS, False))
+        _place_key(location), near, location, contacts, agrees=dict.fromkeys(veracity.WEIGHTS, False),
+        credit=veracity.FROM_WEBSITE)
 
 
 def _website_address(location):
@@ -198,7 +218,7 @@ def propose_contact_update(account, fields, told_by):
         [f"Reported by {told_by} on {today}.", "Address and phone can change often, so the customer's word is the source."],
         "Medium", [_patch(account, fields, f"Contact details updated {today}, reported by {told_by}.")],
         [account["account_id"], sorted(fields.items()), today], [account],
-        agrees={v: not set(fields) & set(veracity.FIELDS[v]) for v in veracity.WEIGHTS})
+        agrees={v: not set(fields) & set(veracity.FIELDS[v]) for v in veracity.WEIGHTS}, credit=veracity.FROM_WEBSITE)
 
 
 def _owner(location, account, contacts):
@@ -206,68 +226,65 @@ def _owner(location, account, contacts):
     return ownership.check(account, people, signals(location, account, people))
 
 
-def _propose_fix(location, account, parent, contacts, tied):
+def _propose_fix(location, account, parent, contacts, tied, moved=False):
     """Parent, name and zip fixes for the surviving account. Returns proposals."""
     out, changes, why, notes = [], {}, [], []
+    new_address = norm.street(account["billing_street"]) != norm.street(location["street"]) \
+        and not norm.is_po_box(account["billing_street"])
+    if moved:
+        why.append("The name and at least two past details still match, so this is the same customer in a new place.")
+    if (moved or new_address) and norm.phone(account["phone"]) != norm.phone(location["phone"]):
+        changes["phone"] = location["phone"]
     if account["parent_id"] != parent["account_id"]:
         changes["parent_id"] = parent["account_id"]
         was = account["parent_name"] or "no parent"
-        why.append(f"The website lists this community under Bellhaven, but the CRM has {was}.")
-        why.append(f"Billing SOP check: revenue ${money(account, 'lifetime_revenue'):,.0f}, open AR "
-                   f"${money(account, 'outstanding_ar'):,.0f}. Not both above zero, so the account can be moved directly.")
+        why.append("Billing rule: revenue and open AR are not both above zero, so the account can move.")
         notes.append(f"Moved to Bellhaven from {was}.")
     if norm.name(account["name"]) != norm.name(location["name"]):
         changes["name"] = location["name"]
-        why.append(f"Same address, but the CRM still uses the old name \"{account['name']}\".")
         notes.append(f"Formerly {account['name']}.")
     if norm.zip5(account["billing_zip"]) != norm.zip5(location["zip"]):
         changes["billing_zip"] = location["zip"]
-        why.append(f"Zip is {account['billing_zip']} in the CRM and {location['zip']} on the website. "
-                   "A zip always follows its address, so a mismatch is an error.")
+        why.append("A zip always follows its address, so a mismatch is an error.")
         notes.append(f"Zip corrected from {account['billing_zip']}.")
-    if norm.street(account["billing_street"]) != norm.street(location["street"]) \
-            and not norm.is_po_box(account["billing_street"]):
+    if new_address:
         changes.update(_website_address(location))
-        why.append(f"Street is \"{account['billing_street']}\" in the CRM and \"{location['street']}\" on the website.")
     if norm.place(account["billing_city"], account["billing_state"]) != norm.place(location["city"], location["state"]):
         changes["billing_city"] = location["city"]
-        why.append(f"City is {account['billing_city']} in the CRM and {location['city']} on the website.")
     care = norm.care(location["care"])
     if account["care_type"] not in care:
         changes["care_type"] = care[0]
-        why.append(f"Care type is {account['care_type'] or 'blank'} in the CRM and {', '.join(care)} on the website.")
     if tied:
         why.append("The duplicates here are equally good, so this pick is a tie-break: "
                    "any of them could be the one to keep.")
     if changes:
         kind = "reparent" if "parent_id" in changes else "rename" if "name" in changes \
             else "fix_zip" if "billing_zip" in changes and "billing_street" not in changes else "fix_details"
+        owner = _owner(location, account, contacts) if "parent_id" in changes else None
         verb = {"reparent": "Move to Bellhaven", "rename": "Rename", "fix_zip": "Fix zip",
                 "fix_details": "Fix details"}[kind]
         out.append(_proposal(
             kind, f"{verb}: {account['name']}" + (f" → {location['name']}" if "name" in changes else ""),
             why, "Medium" if tied else "High", [_patch(account, changes, " ".join(notes))],
             [account["account_id"], sorted(changes.items())], [account], location, contacts,
-            owner=_owner(location, account, contacts) if "parent_id" in changes else None))
+            owner=owner, advice=CALL if new_address and current_client(account) else "",
+            cap=veracity.CHECK_OWNER if tied or (owner and not owner["verified"]) else veracity.NEVER_CERTAIN))
     if norm.is_po_box(account["billing_street"]):
         out.append(_proposal(
             "address", f"Replace PO box with street address: {account['name']}",
-            ["The match itself is solid (see the evidence). The CRM billing street is a PO box.",
-             "A PO box can be a deliberate mailing address for invoices, so the website cannot prove it is wrong."],
+            ["A PO box can be where invoices are meant to go, so the website cannot prove it is wrong."],
             "Low", [_patch(account, _website_address(location))],
             [account["account_id"], location["street"]], [account], location, contacts,
             advice="Suggest leaving this out unless billing confirms the PO box is out of date.",
-            caps={"address": veracity.PO_BOX}))
+            cap=veracity.PO_BOX))
     return out
 
 
 def _propose_chow(location, account, parent, contacts):
     return _proposal(
         "chow", f"Change of ownership: {account['name']}",
-        [f"The website lists this community under Bellhaven, but the CRM has {account['parent_name'] or 'no parent'}.",
-         f"Billing SOP applies: revenue ${money(account, 'lifetime_revenue'):,.0f} and open AR ${money(account, 'outstanding_ar'):,.0f}.",
-         "The old account keeps its parent and billing history. A new account is created under Bellhaven, "
-         "and the old one points to it through chow_current_account."],
+        ["Billing rule: it has revenue and open AR, so the old account stays as it is. "
+         "A new one is created under Bellhaven, and the old one links to it."],
         "High",
         [_create(location, parent, f"Change of ownership. Billing history stays on {account['account_id']}."),
          _patch(account, {"chow_current_account": "$NEW_ID"})],
@@ -307,20 +324,21 @@ def _propose_departed(account, accounts, contacts):
                       and norm.street(a["billing_street"]) == norm.street(account["billing_street"])
                       and a["billing_state"] == account["billing_state"]
                       and norm.zip5(a["billing_zip"]) == norm.zip5(account["billing_zip"])), None)
-    gone = "This account is under Bellhaven, but the website does not list this community."
+    gone = "It is under Bellhaven in the CRM, but the website does not list it."
+    client = current_client(account)
     if successor is None:
         same_phone = [a["name"] for a in accounts if a is not account and norm.phone(account["phone"])
                       and norm.phone(a["phone"]) == norm.phone(account["phone"])]
         return _proposal(
             "review", f"No longer on the website: {account['name']}",
-            [gone, f"Its phone is also on {', '.join(same_phone)}. Check there first." if same_phone
-             else "No other CRM account shares its address or phone, so the new owner is unknown.",
-             "Missing from a website is not proof of a sale or closure, so the parent stays and a person checks."],
-            "Medium", [_patch(account, {"status": "Needs Review"},
-                              "Not listed on the Bellhaven website. Confirm current owner or closure.")],
-            [account["account_id"]], [account], caps={"parent": veracity.NOT_LISTED},
+            [gone] + ([f"Its phone is also on {', '.join(same_phone)}. Check there first."] if same_phone else []),
+            "Medium", [_patch(account, {"status": "Needs Review" if client else "Inactive"},
+                              "Not listed on the Bellhaven website. " + (
+                                  "Call to confirm the address, phone and owner." if client
+                                  else "Not a current client, so archived."))],
+            [account["account_id"]], [account], cap=veracity.OWNER_NOT_FOUND,
             owner=ownership.check(account, contacts.get(account["account_id"], [])),
-            advice="If this customer left, archiving is recommended, so we can pull up their name if they come back.")
+            advice=CALL if client else "Not a current client, so archiving is recommended. We can still pull up their name if they come back.")
     different = norm.differences({"parent": successor["parent_name"], "name": successor["name"],
                                   "street": successor["billing_street"], "city": successor["billing_city"],
                                   "state": successor["billing_state"], "zip": successor["billing_zip"],
@@ -332,9 +350,7 @@ def _propose_departed(account, accounts, contacts):
         return _proposal(
             "chow_link", f"Sold: {account['name']} → {successor['name']}",
             [gone, sold,
-             f"Billing SOP applies: revenue ${money(account, 'lifetime_revenue'):,.0f} and open AR "
-             f"${money(account, 'outstanding_ar'):,.0f}. The old account keeps its parent.",
-             "The new owner's account already exists, so it is linked instead of creating another duplicate."],
+             "Billing rule: it has revenue and open AR, so it keeps its parent and links to the new owner's account."],
             "High", [_patch(account, {"chow_current_account": successor["account_id"]})],
             [account["account_id"], successor["account_id"]], [account, successor], agrees=same)
     return _proposal(
@@ -369,6 +385,13 @@ def build(locations, accounts, contact_rows, parent_name):
                 raise ValueError(f"{a['name']} ({a['account_id']}) matches both {used[a['account_id']]} and "
                                  f"{location['name']}. Fix the data first so they are not mixed up.")
             used[a["account_id"]] = location["name"]
+        moved = False
+        if not found:
+            found = find_moved(location, [
+                a for a in open_accounts if a["parent_id"] == parent["account_id"] and a["account_id"] not in used
+                and not any(is_match(signals(l, a, contacts[a["account_id"]]), a) for l in locations)], contacts)
+            moved = bool(found)
+            used.update({a["account_id"]: location["name"] for a in found})
 
         if not found:
             proposals.append(_propose_create(location, facilities, parent, contacts))
@@ -383,7 +406,7 @@ def build(locations, accounts, contact_rows, parent_name):
             # Lowest id breaks a tie, so every run picks the same account.
             keeper = max(sorted(movable, key=lambda a: a["account_id"]), key=rank)
             tied = any(a is not keeper and rank(a) == rank(keeper) for a in movable)
-            fixes = _propose_fix(location, keeper, parent, contacts, tied)
+            fixes = _propose_fix(location, keeper, parent, contacts, tied, moved)
             proposals += fixes
             if fixes and fixes[0]["kind"] == "reparent":
                 depends_on = fixes[0]["id"]
@@ -418,7 +441,8 @@ def build(locations, accounts, contact_rows, parent_name):
             proposals.append(_propose_departed(account, facilities, contacts))
             unlisted.append({"account_id": account["account_id"], "account": account["name"],
                              "result": "Under Bellhaven, not on the website: "
-                             + ("sold" if proposals[-1]["title"].startswith("Sold") else "owner unknown")})
+                             + ("sold" if proposals[-1]["title"].startswith("Sold")
+                                        else "call the client" if current_client(account) else "archive")})
         elif not account["parent_id"]:
             # Nothing ties it to Bellhaven, so a Bellhaven check has no reason to change it.
             unlisted.append({"account_id": account["account_id"], "account": account["name"],

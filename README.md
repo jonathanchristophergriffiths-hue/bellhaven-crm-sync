@@ -26,7 +26,7 @@ Tests: `pip install pytest`, then `python -m pytest`. They use a saved copy of t
 | `normalize.py` | Makes streets, names, care labels and phones comparable |
 | `matcher.py` | Matches locations to accounts, including the billing rule |
 | `ownership.py` | Who an account belongs to, and the steps when that is unclear |
-| `veracity.py` | Percent for each variable |
+| `veracity.py` | One percent for each item |
 | `rules.py` | What each field depends on and how often it changes |
 | `sync.py` | Typed values, and the order things are written |
 | `executor.py` | The only code that writes to the CRM |
@@ -48,13 +48,19 @@ Tests: `pip install pytest`, then `python -m pytest`. They use a saved copy of t
 
 When the website and the CRM name different parents, the app shows who the account belonged to and how it was used: parent, past revenue, open AR now and contacts. The owner counts as supported when the address and at least one more detail (name, phone or administrator) agree with the website. If only the address agrees, it says to check the owner first and gives the steps.
 
-If a Bellhaven account is not on the website and no new owner is found, it becomes Needs Review, with steps to find the owner or archive it. The sandbox has no created date, so that step points to Created Date and Account History in Salesforce.
+The sandbox has no created date, so that step points to Created Date and Account History in Salesforce.
+
+## Customers who moved or left
+
+- **Moved:** the same name and at least two past details (address, phone, administrator or care) still match. The same account is updated instead of creating a second one. If they are a current client, the app says to call first.
+- **Left:** a Bellhaven account that is not on the website, with no new owner found. A current client becomes Needs Review and gets a call. Anyone else is archived as Inactive, keeping the name and parent.
+- **Current client** means active, with revenue or open AR. The sandbox has no better sign.
 
 Accounts with no parent and no link to Bellhaven are listed but never changed.
 
 ## Veracity
 
-Each variable gets a percent. The more the website and CRM agree, the higher every percent goes, and the parent counts most (40, then address 25, name 20, care 10, phone 5). An item's percent is its weakest value that would be written. These are rule-based scores for deciding what to look at first, not measured odds.
+Each item gets one percent, rounded to the nearest 10. The parent counts most (40, then address 25, name 20, care 10, phone 5). Website data the CRM does not have yet still scores high. An item is capped at 30 if no owner was found, 50 for a PO box against a street address, and 60 if only the address backs the owner. These are scores from rules, not measured odds.
 
 ## Syncing
 
@@ -71,7 +77,7 @@ Each variable gets a percent. The more the website and CRM agree, the higher eve
 | Second account for a building | Set `duplicate_of_account`, mark Inactive |
 | On the website, not in the CRM | Create it |
 | Under Bellhaven, not on the website, new owner's account at the same address | Link to that account, following the same billing rule |
-| Under Bellhaven, not on the website, owner unknown | Mark Needs Review, keep the parent |
+| Under Bellhaven, not on the website, owner not found | Current client: Needs Review and a call. Otherwise: Inactive. The parent stays |
 
 ## Daily schedule
 

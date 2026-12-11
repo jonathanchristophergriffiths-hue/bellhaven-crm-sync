@@ -17,6 +17,7 @@ from .scraper import ScrapeError
 from .store import Store
 
 PORT = 8765
+OPEN_BELOW = 70                    # items under this percent show their steps without a click
 FORM_KEY = secrets.token_hex(16)   # stops other websites from posting to this app
 WRITE_LOCK = threading.Lock()      # one sync at a time, so a double click cannot write twice
 KEY = f'<input type="hidden" name="key" value="{FORM_KEY}">'
@@ -53,14 +54,14 @@ body { padding-bottom:120px }
 .bar { position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:1px solid var(--line); z-index:3 }
 .bar button { width:100%; font-size:24px; font-weight:700; padding:18px; border-radius:10px; background:var(--go); border-color:var(--go); color:#fff }
 .pct { font-size:22px; font-weight:700; white-space:nowrap } .low { color:var(--no) } .mid { color:#8a5200 } .good { color:var(--go) }
-.vals th, .vals td:first-child, .vals td:last-child { white-space:nowrap; overflow-wrap:normal }
+.vals th, .vals td:first-child { white-space:nowrap; overflow-wrap:normal }
 [inert] input, [inert] select { border-color:transparent; background:none; padding-left:0; appearance:none; color:inherit; opacity:1 }
-td input { width:100%; min-width:120px; margin:1px 0; padding:4px 8px } tr.will td:first-child { border-left:3px solid var(--blue); padding-left:8px }
+td input { width:100%; min-width:120px; margin:1px 0; padding:4px 8px } .card:not(.editing) tr.same { display:none } tr.will td:first-child { border-left:3px solid var(--blue); padding-left:8px }
 button:disabled { opacity:.45; cursor:not-allowed } input { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; flex:1; min-width:180px }
 .field { display:block; margin:10px 0; max-width:440px } .field input,.field select { display:block; width:100%; margin-top:3px }
 select { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:#fff }
 .wide { flex-basis:100%; font-size:14px } .wide input { min-width:0; flex:none }
-.msg { padding:10px 14px; border-radius:6px; margin:14px 0; background:#dcefe6 } .err { background:#f9e1dd } .note { background:#fbf3dc }
+details.owner { margin:10px 0; padding:8px 14px; border-left:3px solid var(--blue); background:#f3f8fc } .msg { padding:10px 14px; border-radius:6px; margin:14px 0; background:#dcefe6 } .err { background:#f9e1dd } .note { background:#fbf3dc }
 @media (max-width:640px) {
   header { position:static } nav { flex-wrap:nowrap; overflow-x:auto; flex-basis:100% } nav a { white-space:nowrap }
   .bar button { font-size:19px; padding:12px } .bar .in { padding:10px 20px } body { padding-bottom:90px }
@@ -81,7 +82,7 @@ def percent(number):
 # ---------- one item on the list ----------
 
 def render_values(row, proposal, typed, open_item):
-    """The variables with their website value, CRM value, the value to write, and the percent."""
+    """Each value on the website, in the CRM, and after the sync."""
     editable = open_item and proposal["kind"] in sync.EDITABLE
     old = next((op["expect"] for op in proposal["ops"] if op["action"] == "update"), None)
     after = {**sync.planned(proposal), **typed}
@@ -101,15 +102,17 @@ def render_values(row, proposal, typed, open_item):
             value = "".join(f'<input name="{row["id"]}:{f}" aria-label="{label} ({f})" value="{escape(after[f])}">' for f in fields)
         else:
             value = escape(" ".join(after[f] for f in fields))
-        lines.append(f'<tr class="{"will" if v in proposal["at_stake"] else ""}"><td>{label}</td>'
-                     f'<td>{escape(proposal["website"].get(v, "not listed"))}</td><td>{escape(now)}</td><td inert>{value}</td>'
-                     f'<td><b>{percent(proposal["scores"][v])}</b></td></tr>')
+        # Only what changes is shown. Edit opens the rest.
+        lines.append(f'<tr class="{"will" if v in proposal["at_stake"] else "same"}"><td>{label}</td>'
+                     f'<td>{escape(proposal["website"].get(v, "not listed"))}</td><td>{escape(now)}</td><td inert>{value}</td></tr>')
     if editable and "status" in after:
         options = "".join(f'<option value="{k}"{" selected" if k == after["status"] else ""}>{label}</option>'
                           for k, label in sync.ARCHIVE.items())
         lines.append(f'<tr class="will"><td>Status</td><td></td><td>{escape(old["status"])}</td><td inert>'
-                     f'<select name="{row["id"]}:status" aria-label="Status">{options}</select></td><td></td></tr>')
-    return ('<div class="scroll"><table class="vals"><tr><th></th><th>Website</th><th>CRM now</th><th>After sync</th><th>Veracity</th></tr>'
+                     f'<select name="{row["id"]}:status" aria-label="Status">{options}</select></td></tr>')
+    if not any('class="will"' in line for line in lines):
+        return ""  # it only links or closes an account, which the text above explains
+    return ('<div class="scroll"><table class="vals"><tr><th></th><th>Website</th><th>CRM now</th><th>After sync</th></tr>'
             + "".join(lines) + "</table></div>")
 
 
@@ -121,12 +124,12 @@ def render_change(op, names):
         if value in names:
             shown = f"{names[value]} ({value})"
         rows.append(f"<tr><th>{escape(field)}</th><td>{escape(str(shown))}</td></tr>")
-    title = "Create a new account" if op["action"] == "create" else f"Update {crm_link(op['account_id'])}"
+    title = "Create a new account" if op["action"] == "create" else f"Update {escape(names.get(op['account_id'], op['account_id']))}"
     return f'<div class="change"><b>{title}</b><div class="scroll"><table>{"".join(rows)}</table></div></div>'
 
 
 def render_account(account):
-    facts = (f"{crm_link(account['id'], account['name'])} · {escape(account['parent'])} · {escape(account['status'])} · "
+    facts = (f"{escape(account['name'])} · {escape(account['parent'])} · {escape(account['status'])} · "
              f"revenue ${account['revenue']:,.0f} · open AR ${account['ar']:,.0f}")
     lines = "".join(
         f"<tr><th>{escape(e['label'])}</th><td>{escape(e['site'])}</td><td>{escape(e['crm'])}</td>"
@@ -135,14 +138,16 @@ def render_account(account):
     return f'<p>{facts}</p><div class="scroll"><table>{lines}</table></div>'
 
 
-def render_owner(owner):
+def render_owner(owner, score):
     """Who the account belonged to, who it belongs to now, and how to find out if that is unclear."""
     rows = "".join(f"<tr><th>{escape(label)}</th><td>{escape(value)}</td></tr>" for label, value in owner["rows"])
     title, steps = (("Steps to find the owner or archive", ownership.ARCHIVE_STEPS) if owner["steps"] == "archive"
                     else ("Steps to verify the owner", ownership.OWNER_STEPS))
-    return (f'<div class="change"><b class="{"good" if owner["verified"] else "low"}">{escape(owner["verdict"])}</b>'
-            f'<div class="scroll"><table>{rows}</table></div><details><summary>{title}</summary><ol>'
-            + "".join(f"<li>{escape(s)}</li>" for s in steps) + "</ol></details></div>")
+    # One line on items that are likely right. Open on the ones that need a person.
+    return (f'<details class="owner"{" open" if score < OPEN_BELOW else ""}>'
+            f'<summary><b class="{"good" if owner["verified"] else "low"}">{escape(owner["verdict"])}</b></summary>'
+            f'<div class="scroll"><table>{rows}</table></div><b>{title}</b><ol>'
+            + "".join(f"<li>{escape(s)}</li>" for s in steps) + "</ol></details>")
 
 
 def render_card(row, names, typed=None):
@@ -150,13 +155,13 @@ def render_card(row, names, typed=None):
     open_item = row["status"] in ("pending", "failed")
     out = [f'<div class="card" id="{p["id"]}"><div class="top"><h3>{escape(p["title"])}</h3>'
            f'<span class="pct">{percent(p["score"])}</span></div>',
-           "<ul>" + "".join(f"<li>{escape(w)}</li>" for w in p["why"]) + "</ul>"]
+           "<ul>" + "".join(f"<li>{escape(w)}</li>" for w in p["why"]) + "</ul>" if p["why"] else ""]
     if row["message"]:
         out.append(f'<div class="msg {"err" if row["status"] == "failed" else ""}">{escape(row["message"])}</div>')
     if p["advice"] and open_item:
         out.append(f'<div class="msg note">{escape(p["advice"])}</div>')
     if p.get("owner"):
-        out.append(render_owner(p["owner"]))
+        out.append(render_owner(p["owner"], p["score"]))
     out.append(render_values(row, p, typed or {}, open_item))
     links = f' · <a href="{escape(p["source_url"])}" target="_blank" rel="noreferrer">Website page</a>' if p["source_url"] else ""
     out.append("<details><summary>Evidence and exact changes</summary>" + "".join(render_change(op, names) for op in p["ops"])
@@ -170,7 +175,7 @@ def render_card(row, names, typed=None):
         if p["kind"] in sync.EDITABLE:
             out.append('<button type="button" class="edit">Edit</button>')
         else:
-            out.append('<button type="button" disabled>Edit</button> <span class="mute">Nothing to edit. This only links accounts.</span>')
+            out.append('<button type="button" disabled title="This only links or closes an account">Edit</button>')
     elif row["status"] == "rejected":
         out.append(f'<button formaction="/put-back" name="one" value="{p["id"]}">Put back</button>')
     return "".join(out) + "</div>"
@@ -237,7 +242,7 @@ def render_page(store, tab="pending", extra="", message="", error="", typed=None
         shown = groups[tab]
         if tab == "pending":
             shown = waiting(rows, view)
-            body.append("<nav>" + "".join(f'<a href="/?view={v}" class="{"on" if v == view else ""}">{label} ({len(waiting(rows, v))})</a>'
+            body.append("<nav>" + "".join(f'<a href="/?view={v}" class="{"on" if v == view else ""}">{label}{f" ({len(waiting(rows, v))})" if v == "match" else ""}</a>'
                                           for v, label in VIEWS.items()) + "</nav>")
         body.append(render_list(shown, names, typed or {}))
         if tab == "pending":
@@ -254,7 +259,7 @@ def render_page(store, tab="pending", extra="", message="", error="", typed=None
             f"<title>Bellhaven CRM sync</title><style>{CSS}</style><header><div class=\"in\"><h1>Bellhaven CRM sync</h1>"
             f'<nav>{tabs}</nav></div></header><main class="in">{"".join(body)}</main>'
             "<script>document.addEventListener('click', e => { if (!e.target.matches('.edit')) return;"
-            "const cells = e.target.closest('.card').querySelectorAll('td[inert]');"
+            "e.target.closest('.card').classList.add('editing'); const cells = e.target.closest('.card').querySelectorAll('td[inert]');"
             "cells.forEach(c => c.removeAttribute('inert')); e.target.disabled = true; e.target.textContent = 'Editing';"
             "e.target.closest('.card').querySelector('td input').focus(); });"
             "document.addEventListener('submit', e => setTimeout(() => {"

@@ -13,11 +13,11 @@ OWNER_STEPS = [
     "If someone else owns it, or nobody can say, click Leave out so the parent stays as it is.",
 ]
 ARCHIVE_STEPS = [
-    "Search the CRM for the same address or phone under another parent. The app already does this.",
-    "Look at when the account was created, who its parent was then, and its last invoice. In Salesforce that is Created Date and Account History.",
-    "Call the facility or its last contact and ask who owns it now.",
-    "Owner found: link this account to the new owner's account. The billing rule decides how.",
-    "Owner not found: click Edit and set Status to Archive. The name, parent and history stay, so it can be found later.",
+    "The app looks for the same name with two matching past details (address, phone, administrator or care). "
+    "If it finds one, the customer moved, and the account is updated instead.",
+    "Current client (has revenue or open AR): call and ask if their address or phone changed.",
+    "Not a current client: archive. The name, parent and history stay, so they can be found if they come back.",
+    "If a new owner turns up, link this account to theirs. The billing rule decides how.",
     "Never archive an account with open AR. Send it to billing first.",
 ]
 
@@ -32,14 +32,12 @@ def check(account, people, signals=None):
     # An address alone can outlive an owner. A second matching detail ties this account to Bellhaven.
     verified = len(proof) > 1
     if signals is None:
-        verdict = "Owner unknown: the website does not list it. Follow the steps before archiving."
+        verdict = "Owner not found: no other account has its address"
     elif verified:
         verdict = f"Owner supported: the {' and '.join([', '.join(proof[:-1]), proof[-1]])} agree with the Bellhaven website."
     else:
         verdict = f"Check the owner first: only the {proof[0] if proof else 'city'} agrees with the website."
     return {"verified": verified, "verdict": verdict, "steps": "archive" if signals is None else "owner", "rows": [
-        ["Parent in the CRM", account["parent_name"] or "none"],
         ["In the past", f"${revenue:,.0f} revenue" if revenue else "No revenue, so it was never billed"],
         ["Now", f"${owed:,.0f} open AR. Contacts: {names}"],
-        ["First created", "Not recorded in this CRM. See step " + ("2" if signals is None else "1")],
     ]}
