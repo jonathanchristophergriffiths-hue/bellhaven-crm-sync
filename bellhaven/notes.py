@@ -19,12 +19,13 @@ SECTIONS = [
         "No CRM account: the location is on the website only, so one is created.",
         "Under Bellhaven, not on the website: sold if another owner has an account there, Needs Review. Archive it if the customer left.",
     ]),
-    ("SOP: the website and CRM name different parents", [
+    ("SOP: not a current client, or the contact no longer works there", ownership.GONE_STEPS),
+    ("SOP: current client, and the website and CRM name different parents", [
         "The app looks for a second detail besides the address: name, phone or administrator.",
-        "One or more agree: the owner is supported. Only the address agrees: check the owner first.",
+        "One or more agree: the owner is supported. Only the address agrees: check the owner first, if they are a current client.",
         *ownership.OWNER_STEPS,
     ]),
-    ("SOP: not on the website and no known owner", ownership.ARCHIVE_STEPS),
+    ("SOP: current client, not on the website and no known owner", ownership.ARCHIVE_STEPS),
     ("Veracity percent", [
         "Each item gets one percent, rounded to the nearest 10. The parent counts most (40), then address (25), name (20), care (10) and phone (5).",
         "Data that is on the website but not in the CRM yet is still good data, so it scores high.",

@@ -141,8 +141,9 @@ def render_account(account):
 def render_owner(owner, score):
     """Who the account belonged to, who it belongs to now, and how to find out if that is unclear."""
     rows = "".join(f"<tr><th>{escape(label)}</th><td>{escape(value)}</td></tr>" for label, value in owner["rows"])
-    title, steps = (("Steps to find the owner or archive", ownership.ARCHIVE_STEPS) if owner["steps"] == "archive"
-                    else ("Steps to verify the owner", ownership.OWNER_STEPS))
+    title, steps = {"gone": ("Not a current client", ownership.GONE_STEPS),
+                    "archive": ("Steps to find the owner or archive", ownership.ARCHIVE_STEPS),
+                    "owner": ("Steps to verify the owner", ownership.OWNER_STEPS)}[owner["steps"]]
     # One line on items that are likely right. Open on the ones that need a person.
     return (f'<details class="owner"{" open" if score < OPEN_BELOW else ""}>'
             f'<summary><b class="{"good" if owner["verified"] else "low"}">{escape(owner["verdict"])}</b></summary>'

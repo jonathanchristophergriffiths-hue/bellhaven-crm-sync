@@ -34,11 +34,6 @@ def billing_locked(account):
     return money(account, "lifetime_revenue") > 0 and money(account, "outstanding_ar") > 0
 
 
-def current_client(account):
-    """Active, and has paid us or owes us. The CRM has no better sign of who is a client today."""
-    return account["status"] == "Active" and (money(account, "lifetime_revenue") > 0 or money(account, "outstanding_ar") > 0)
-
-
 def settled(account):
     """Already resolved as a duplicate or a change of ownership."""
     return bool(account.get("duplicate_of_account") or account.get("chow_current_account"))
@@ -267,7 +262,7 @@ def _propose_fix(location, account, parent, contacts, tied, moved=False):
             kind, f"{verb}: {account['name']}" + (f" → {location['name']}" if "name" in changes else ""),
             why, "Medium" if tied else "High", [_patch(account, changes, " ".join(notes))],
             [account["account_id"], sorted(changes.items())], [account], location, contacts,
-            owner=owner, advice=CALL if new_address and current_client(account) else "",
+            owner=owner, advice=CALL if new_address and ownership.current_client(account) else "",
             cap=veracity.CHECK_OWNER if tied or (owner and not owner["verified"]) else veracity.NEVER_CERTAIN))
     if norm.is_po_box(account["billing_street"]):
         out.append(_proposal(
@@ -325,7 +320,7 @@ def _propose_departed(account, accounts, contacts):
                       and a["billing_state"] == account["billing_state"]
                       and norm.zip5(a["billing_zip"]) == norm.zip5(account["billing_zip"])), None)
     gone = "It is under Bellhaven in the CRM, but the website does not list it."
-    client = current_client(account)
+    client = ownership.current_client(account)
     if successor is None:
         same_phone = [a["name"] for a in accounts if a is not account and norm.phone(account["phone"])
                       and norm.phone(a["phone"]) == norm.phone(account["phone"])]
@@ -338,7 +333,7 @@ def _propose_departed(account, accounts, contacts):
                                   else "Not a current client. Archive if they left."))],
             [account["account_id"]], [account], cap=veracity.OWNER_NOT_FOUND,
             owner=ownership.check(account, contacts.get(account["account_id"], [])),
-            advice=CALL if client else "Not a current client. If they left, click Edit and archive them, so we can still pull up their name if they come back.")
+            advice=CALL if client else "If this customer left, click Edit and archive them, so we can pull up their name if they come back.")
     different = norm.differences({"parent": successor["parent_name"], "name": successor["name"],
                                   "street": successor["billing_street"], "city": successor["billing_city"],
                                   "state": successor["billing_state"], "zip": successor["billing_zip"],
@@ -442,7 +437,7 @@ def build(locations, accounts, contact_rows, parent_name):
             unlisted.append({"account_id": account["account_id"], "account": account["name"],
                              "result": "Under Bellhaven, not on the website: "
                              + ("sold" if proposals[-1]["title"].startswith("Sold")
-                                        else "call the client" if current_client(account) else "needs review")})
+                                        else "call the client" if ownership.current_client(account) else "needs review")})
         elif not account["parent_id"]:
             # Nothing ties it to Bellhaven, so a Bellhaven check has no reason to change it.
             unlisted.append({"account_id": account["account_id"], "account": account["name"],

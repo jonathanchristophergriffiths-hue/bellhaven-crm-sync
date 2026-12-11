@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from bellhaven import app, config, contacts, executor, matcher, normalize, rules, run, scraper, sync, systems, veracity
+from bellhaven import app, config, contacts, executor, matcher, normalize, ownership, rules, run, scraper, sync, systems, veracity
 from bellhaven.store import Store
 
 DATA = Path(__file__).parent / "fixtures"
@@ -503,7 +503,15 @@ def test_owner_needs_more_than_an_address(store, crm):
     assert len(moves) == 4
     assert [t for t, ok in moves.items() if not ok] == [t for t in moves if "Kettering" in t]
     assert all(r["body"]["owner"]["verified"] for r in pending(store, "chow"))
-    assert all(r["body"]["owner"]["steps"] == "archive" for r in pending(store, "review"))
+
+
+def test_nobody_chases_an_account_that_is_not_a_current_client(store, crm):
+    go(store, crm)
+    steps = lambda text: about(store, text)["body"]["owner"]["steps"]
+    assert steps("website: Bellhaven of Coldwater") == steps("Move to Bellhaven: Kettering") == "gone"
+    assert steps("Bellhaven of Tiffin") == steps("Lima") == "owner"
+    owes = {**crm.get(COLDWATER), "status": "Inactive", "outstanding_ar": 5}
+    assert ownership.check(owes, [])["steps"] == "archive"  # open AR always goes to billing
 
 
 def test_accounts_with_no_parent_and_no_bellhaven_link_are_left_alone(store, crm):

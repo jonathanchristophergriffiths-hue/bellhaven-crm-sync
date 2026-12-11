@@ -46,7 +46,7 @@ Tests: `pip install pytest`, then `python -m pytest`. They use a saved copy of t
 
 ## Verifying the owner
 
-When the website and the CRM name different parents, the app shows who the account belonged to and how it was used: parent, past revenue, open AR now and contacts. The owner counts as supported when the address and at least one more detail (name, phone or administrator) agree with the website. If only the address agrees, it says to check the owner first and gives the steps.
+When the website and the CRM name different parents, the app shows who the account belonged to and how it was used: parent, past revenue, open AR now and contacts. The owner counts as supported when the address and at least one more detail (name, phone or administrator) agree with the website. If only the address agrees, it says to check the owner first and gives the steps, but only for a current client.
 
 The sandbox has no created date, so that step points to Created Date and Account History in Salesforce.
 
@@ -54,6 +54,7 @@ The sandbox has no created date, so that step points to Created Date and Account
 
 - **Moved:** the same name and at least two past details (address, phone, administrator or care) still match. The same account is updated instead of creating a second one. If they are a current client, the app says to call first.
 - **Left:** a Bellhaven account that is not on the website, with no new owner found. It becomes Needs Review, because missing from a website is not proof they left. A current client gets a call. Anyone else can be archived with Edit, which keeps the name and parent.
+- **No chasing:** if they are not a current client, or the contact no longer works there, nobody calls and nothing goes to billing. Only what is already known is changed. Open AR is the one exception.
 - **Current client** means active, with revenue or open AR. The sandbox has no better sign.
 
 Accounts with no parent and no link to Bellhaven are listed but never changed.
