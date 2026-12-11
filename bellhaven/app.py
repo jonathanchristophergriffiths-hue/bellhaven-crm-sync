@@ -244,7 +244,7 @@ def sync_now(store, crm, ids):
     error = f"{failed} could not be written. The reason is on each one." if failed else ""
     try:
         systems.copy_to_all(store, crm.accounts())  # the CRM passes its values on to the other tools
-        for system in ["app", "crm", *systems.DOWNSTREAM]:
+        for system in [s for s in systems.STAGES if s != "scraper"]:  # the run below reads the website
             systems.run_log(store, crm, config.BASE_URL, system)
         run.run(store, crm, config.BASE_URL)
     except (ScrapeError, CrmError, ValueError) as problem:
@@ -322,9 +322,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, render_page(store, "contacts", contacts.page(store, crm, FORM_KEY, form, str(error))))
             return self._send(303, location="/")
         if self.path == "/log":
-            every = [*systems.REAL, *systems.DOWNSTREAM]
-            for system in every if form.get("system") == "all" else [s for s in every if s == form.get("system")]:
-                systems.run_log(store, crm, config.BASE_URL, system)
+            for system in systems.STAGES:
+                if form.get("system") in (system, "all"):
+                    systems.run_log(store, crm, config.BASE_URL, system)
             return self._send(303, location="/?tab=systems")
         if self.path == "/resend":
             if form.get("system") in systems.DOWNSTREAM:

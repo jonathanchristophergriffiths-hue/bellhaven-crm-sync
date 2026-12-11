@@ -413,3 +413,26 @@ def test_new_account_missing_downstream_is_reported(store, crm):
     systems.copy_to_all(store, crm.accounts())
     push(store, crm, about(store, "Create Bellhaven of Batavia")["id"])
     assert any("has not arrived here" in p for p in systems.compare_copy(store, "billing", crm.accounts()))
+
+
+def test_stage_logs_find_their_own_errors(store, crm):
+    go(store, crm)
+    site = lambda _: (load("locations")[:30], [])
+    systems.run_log(store, crm, "x", "scraper", scrape=site)
+    crm.rows[WOOSTER]["outstanding_ar"] = "unknown"
+    systems.run_log(store, crm, "x", "engine")
+    crm.rows[WOOSTER]["outstanding_ar"] = 0
+    crm.rows[TIFFIN]["parent_id"] = "gone"
+    systems.run_log(store, crm, "x", "billing")
+    logs = store.load_logs()
+    assert "30 communities" in logs["scraper"]["problems"][0]
+    assert "cannot be read" in logs["engine"]["problems"][0] and "Kettering" in logs["engine"]["notes"][0]
+    assert "no parent account" in logs["billing"]["problems"][0]
+
+
+def test_refused_write_shows_in_the_crm_log(store, crm):
+    go(store, crm)
+    crm.fail_updates = True
+    push(store, crm, about(store, "Lima")["id"])
+    systems.run_log(store, crm, "x", "crm")
+    assert "offline" in store.load_logs()["crm"]["problems"][0]

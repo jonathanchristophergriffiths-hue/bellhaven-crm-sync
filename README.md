@@ -68,4 +68,14 @@ Each variable gets a percent. The more the website and CRM agree, the higher eve
 
 ## Connected systems
 
-The website, this app and the CRM are checked for real. Billing, marketing and support are a model, because the sandbox does not include them. Each one's log names the account and field that differ from the CRM.
+Each stage has its own log in the Systems tab.
+
+| Stage | What its log checks | |
+|---|---|---|
+| 1. Scraper | Page errors, missing sections, change in community count | Real |
+| 2. Veracity and billing rule | Unreadable revenue or AR, tie-breaks | Real |
+| 3. Sync to CRM | Refused writes, API errors, read-back of every written value | Real |
+| 4. Billing / ERP | Accounts not arrived, values that differ, open AR with no owner | Modeled |
+| Marketing, support | Accounts not arrived, values that differ | Modeled |
+
+The modeled ones are copies kept on this computer, because the sandbox does not include those tools.
