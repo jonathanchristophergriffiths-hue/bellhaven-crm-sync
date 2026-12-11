@@ -73,3 +73,18 @@ def page():
         for label, behavior, base in rules.FIELDS.values())
     return (f'{cards}<h2>How each field behaves</h2><div class="card scroll"><table><tr><th>Field</th><th>Rule</th>'
             f"<th>Depends on</th></tr>{fields}</table></div>")
+
+
+WHY = [
+    ("Customer journey", "customer-journey.png",
+     "From my side project, Contextual Content Engine. Each stage of the journey gets a trigger, a channel and a next step. "
+     "If the CRM has the wrong parent or an old name, the wrong message reaches the wrong account."),
+    ("GTM gap map", "gtm-gap-map.png",
+     "Also from Contextual Content Engine, on demo data. It sorts what buyers hesitate on by stage and role. "
+     "It uses the same idea as this app: compare two sources and act where they disagree."),
+]
+
+
+def why_page():
+    return "".join(f'<h2>{title}</h2><div class="card why"><p>{caption}</p><img src="/img/{name}" alt="{title}"></div>'
+                   for title, name, caption in WHY)

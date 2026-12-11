@@ -5,7 +5,7 @@ from . import executor, rules, veracity
 from .crm import CrmError
 
 # Items that only link or close an account have no values to type over.
-EDITABLE = {"create", "chow", "reparent", "rename", "fix_zip", "fix_details", "address", "contact_update", "review"}
+EDITABLE = {"create", "chow", "reparent", "rename", "fix_zip", "fix_details", "address", "review"}
 VALUES = ["name", "billing_street", "billing_city", "billing_state", "billing_zip", "care_type", "phone"]
 ARCHIVE = {"Needs Review": "Needs Review", "Inactive": "Archive (Inactive)"}  # the CRM has no separate archive status
 
@@ -76,8 +76,6 @@ def sync(store, crm, ids):
             try:
                 message = executor.apply(crm, store, with_edits(row))
                 store.decide(proposal_id, "applied", "", message)
-                if row["body"]["kind"] == "contact_update":
-                    store.confirm(row["body"]["ops"][0]["account_id"])
             except (executor.Refused, CrmError) as error:
                 store.decide(proposal_id, "failed", "", str(error))
         if len(later) == len(waiting):

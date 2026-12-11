@@ -5,18 +5,21 @@
 The daily job only fills the list. Nothing reaches the CRM until someone clicks Sync to CRM.
 """
 import hmac
+from pathlib import Path
 import secrets
 import threading
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import config, contacts, notes, ownership, run, sync, systems, veracity
+from . import config, notes, ownership, run, sync, systems, veracity
 from .crm import Crm, CrmError
 from .scraper import ScrapeError
 from .store import Store
 
 PORT = 8765
+STATIC = Path(__file__).parent / "static"
+PICTURES = {f"/img/{name}": name for name in ("customer-journey.png", "gtm-gap-map.png")}  # nothing else is served
 OPEN_BELOW = 70                    # items under this percent show their steps without a click
 FORM_KEY = secrets.token_hex(16)   # stops other websites from posting to this app
 WRITE_LOCK = threading.Lock()      # one sync at a time, so a double click cannot write twice
@@ -25,7 +28,7 @@ KEY = f'<input type="hidden" name="key" value="{FORM_KEY}">'
 VIEWS = {"low": "Lowest percent first", "high": "Highest percent first", "match": "Parent + 2 details match"}
 
 TABS = {"pending": "To sync", "applied": "Synced", "rejected": "Left out", "matches": "All locations", "systems": "Systems",
-        "contacts": "Contact details", "notes": "How it works"}
+        "why": "Why it matters", "notes": "How it works"}
 
 CSS = """
 :root { --ink:#1d2730; --mute:#5d6b77; --line:#dce2e7; --bg:#f4f6f8; --go:#17694a; --no:#a33a2c; --blue:#20598c; }
@@ -61,7 +64,7 @@ button:disabled { opacity:.45; cursor:not-allowed } input { font:inherit; paddin
 .field { display:block; margin:10px 0; max-width:440px } .field input,.field select { display:block; width:100%; margin-top:3px }
 select { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:#fff }
 .wide { flex-basis:100%; font-size:14px } .wide input { min-width:0; flex:none }
-details.owner { margin:10px 0; padding:8px 14px; border-left:3px solid var(--blue); background:#f3f8fc } .msg { padding:10px 14px; border-radius:6px; margin:14px 0; background:#dcefe6 } .err { background:#f9e1dd } .note { background:#fbf3dc }
+details.owner { margin:10px 0; padding:8px 14px; border-left:3px solid var(--blue); background:#f3f8fc } .why img { width:100%; border-radius:8px; display:block } .msg { padding:10px 14px; border-radius:6px; margin:14px 0; background:#dcefe6 } .err { background:#f9e1dd } .note { background:#fbf3dc }
 @media (max-width:640px) {
   header { position:static } nav { flex-wrap:nowrap; overflow-x:auto; flex-basis:100% } nav a { white-space:nowrap }
   .bar button { font-size:19px; padding:12px } .bar .in { padding:10px 20px } body { padding-bottom:90px }
@@ -324,6 +327,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path in PICTURES:
+            data = (STATIC / PICTURES[url.path]).read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            return self.wfile.write(data)
         if url.path != "/":
             return self._send(404, "Not found")
         query = parse_qs(url.query)
@@ -335,8 +345,8 @@ class Handler(BaseHTTPRequestHandler):
             extra = notes.page() if tab == "notes" else ""
             if tab == "systems":
                 extra = systems.page(store, FORM_KEY)
-            if tab == "contacts":
-                extra = contacts.page(store, Crm(config.BASE_URL, config.TOKEN), FORM_KEY)
+            if tab == "why":
+                extra = notes.why_page()
             self._send(200, render_page(store, tab, extra, view=view))
         except CrmError as error:
             self._send(502, f"Could not read the CRM: {escape(str(error))}")
@@ -378,12 +388,6 @@ class Handler(BaseHTTPRequestHandler):
             if item and item["status"] == "rejected":
                 store.decide(item["id"], "pending")
             return self._send(303, location="/?tab=rejected")
-        if self.path == "/contact":
-            try:
-                contacts.submit(store, crm, form)
-            except contacts.Invalid as error:
-                return self._send(400, render_page(store, "contacts", contacts.page(store, crm, FORM_KEY, form, str(error))))
-            return self._send(303, location="/")
         if self.path == "/log":
             for system in systems.STAGES:
                 if form.get("system") in (system, "all"):
@@ -394,9 +398,6 @@ class Handler(BaseHTTPRequestHandler):
                 systems.copy_to(store, form["system"], crm.accounts())
                 systems.run_log(store, crm, config.BASE_URL, form["system"])
             return self._send(303, location="/?tab=systems")
-        if self.path == "/confirm":
-            store.confirm(contacts.find(crm, form.get("account_id", ""))["account_id"])
-            return self._send(303, location="/?tab=contacts")
         return self._send(404, "Not found")
 
     def log_message(self, *args):

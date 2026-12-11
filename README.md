@@ -31,7 +31,8 @@ Tests: `pip install pytest`, then `python -m pytest`. They use a saved copy of t
 | `sync.py` | Typed values, and the order things are written |
 | `executor.py` | The only code that writes to the CRM |
 | `app.py` | The screen |
-| `contacts.py`, `systems.py`, `notes.py` | Customer updates, connected systems, how it works |
+| `systems.py`, `notes.py` | Connected systems, why it matters, how it works |
+| `static/` | The two diagrams on the Why it matters tab, from my side project |
 | `store.py` | Remembers every item and decision (SQLite) |
 | `.github/workflows/daily.yml` | Daily schedule on GitHub |
 | `schedule/crontab` | Daily schedule on your own machine |

@@ -5,10 +5,9 @@ To change a rule, edit this table. Everything else reads from it.
     tied     Always follows another field. A zip belongs to its address, so it is never
              changed by guesswork and always travels with the street.
     steady   Usually stays the same. A change needs evidence, such as a sale.
-    changes  Expected to change. The customer can report it, and is asked about it twice a year.
+    changes  Expected to change, for example when a customer moves.
 """
 import re
-from datetime import date, timedelta
 
 FIELDS = {  # field: (label, how it behaves, what it depends on)
     "name": ("Name", "steady", ""),
@@ -21,15 +20,6 @@ FIELDS = {  # field: (label, how it behaves, what it depends on)
     "phone": ("Phone", "changes", ""),
 }
 MEANING = {"tied": "Always follows its address", "steady": "Usually stays the same", "changes": "Can change often"}
-CUSTOMER_CAN_CHANGE = [f for f, (_, behavior, _) in FIELDS.items() if behavior == "changes"]
-
-CHECK_IN_DAYS = 182  # about six months
-ONBOARDING_NOTE = ("Please keep your address and phone number up to date with us. If either one changes, "
-                   "tell us right away so your account and invoices stay correct.")
-CHECK_IN_NOTE = ("Are your address and phone number still the same? If anything changed, reply with the new "
-                 "phone number, or the full new address including the zip code.")
-
-
 def tied_to(field):
     return [f for f, (_, behavior, base) in FIELDS.items() if behavior == "tied" and base == field]
 
@@ -61,25 +51,3 @@ def clean(fields):
         if not value:
             raise ValueError(f"{FIELDS[field][0]} cannot be blank.")
     return fields
-
-
-def customer_update(form):
-    """Turn what a customer reported into CRM fields. Blank means no change."""
-    fields = {f: form[f] for f in FIELDS if form.get(f, "").strip()}
-    address = [f for f in ("billing_street", *tied_to("billing_street")) if f in fields]
-    if set(fields) - {"phone", *address}:
-        raise ValueError("Only an address or phone number can be changed here.")
-    if not fields:
-        raise ValueError("Enter a new phone number or a new address.")
-    if address and "billing_street" not in fields:
-        raise ValueError("City, state and zip follow the street. Enter the full new address.")
-    if broken(fields):
-        raise ValueError(broken(fields))
-    return clean(fields)
-
-
-def check_in_due(account, confirmed_on):
-    """The date to ask this customer again: six months after they last confirmed,
-    or after the CRM record was last updated if they never have."""
-    start = confirmed_on or (account.get("updated_at") or "")[:10]
-    return date.fromisoformat(start) + timedelta(days=CHECK_IN_DAYS) if start else date.today()

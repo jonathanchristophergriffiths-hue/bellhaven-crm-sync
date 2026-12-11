@@ -205,17 +205,6 @@ def _website_address(location):
             "billing_state": location["state"], "billing_zip": location["zip"]}
 
 
-def propose_contact_update(account, fields, told_by):
-    """A change the customer reported. It stays tied to the account id, whatever the new details are."""
-    today = date.today().isoformat()
-    return _proposal(
-        "contact_update", f"Customer update: {account['name']}",
-        [f"Reported by {told_by} on {today}.", "Address and phone can change often, so the customer's word is the source."],
-        "Medium", [_patch(account, fields, f"Contact details updated {today}, reported by {told_by}.")],
-        [account["account_id"], sorted(fields.items()), today], [account],
-        agrees={v: not set(fields) & set(veracity.FIELDS[v]) for v in veracity.WEIGHTS}, credit=veracity.FROM_WEBSITE)
-
-
 def _owner(location, account, contacts):
     people = contacts.get(account["account_id"], [])
     return ownership.check(account, people, signals(location, account, people))
