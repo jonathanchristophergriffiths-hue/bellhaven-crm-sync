@@ -9,7 +9,7 @@ SECTIONS = [
     ]),
     ("How a match is made", [
         "Formatting is cleaned up first, so \"Northwest\" equals \"NW\" and \"Memory Support\" equals \"Memory Care\".",
-        "Then four things are compared: the parent, and the child's name, address and care.",
+        "Then the parent and the child data are compared: name, address, care type and phone.",
         "The same building is a match. So is the same name in the same city.",
         "The same name in another city is not a match. Amberly Manor in Colorado is not the one in Ohio.",
     ]),
@@ -17,7 +17,7 @@ SECTIONS = [
         "Confident match: everything agrees, so nothing changes.",
         "Match, needs a fix: the right account, but the parent, name, address, zip or care is wrong, or it has duplicates.",
         "No CRM account: the location is on the website only, so one is created.",
-        "Under Bellhaven, not on the website: sold if another owner has an account there, Needs Review. Archive it if the customer left.",
+        "Under Bellhaven, not on the website: sold if another owner has an account there, otherwise Needs Review. Archive by hand if the customer left.",
     ]),
     ("SOP: not a current client, or the contact no longer works there", ownership.GONE_STEPS),
     ("SOP: current client, and the website and CRM name different parents", [
@@ -28,10 +28,10 @@ SECTIONS = [
     ]),
     ("SOP: current client, not on the website and no known owner", ownership.ARCHIVE_STEPS),
     ("Active, Needs Review or Duplicate", [
-        "Most accounts still match the website on most of their parent and child data, so they stay Active.",
-        "Duplicate: two CRM accounts for one building. The extra one is marked Inactive and points to the account that is kept, so its history stays. Nothing is deleted.",
-        "Each card shows the status the account ends up with. New accounts and accounts on the website are Active.",
+        "Each card shows the status the account ends up with.",
+        "Active: new accounts, and accounts on the website.",
         "Needs Review: not on the website and no owner found, or a duplicate that still has open AR.",
+        "Duplicate: two CRM accounts for one building. The extra one is marked Inactive and points to the account that is kept, so its history stays. Nothing is deleted.",
     ]),
     ("Sync to CRM", [
         "The big button writes everything shown, then checks the website again. Sync this one writes a single item.",
@@ -39,13 +39,13 @@ SECTIONS = [
         "Click Edit to fix a value first. Click Leave out for anything that should not be written.",
         "The parent cannot be typed over, because the billing rule decides it.",
     ]),
-    ("Newest record wins", [
-        "Rule from my review: if a value that can change, such as the phone, is newer in the CRM, keep it. "
-        "Otherwise update the CRM to the newest confirmed record, so both match.",
-        "The website's date is when the daily check first saw that value. The CRM's is the account's last update.",
-        "Website newer: the card shows the change and both dates. CRM newer: nothing is written, "
-        "and a note at the top says the website is out of date.",
-        "No dates to compare: the website is used, and the card says so.",
+    ("New data wins", [
+        "Address, phone and care type can change. The newest record wins, so the website and the CRM match.",
+        "Active customers are encouraged to tell us when their address, phone or care type changes, "
+        "so the newest record is one they confirmed.",
+        "Phone: the app compares dates. The website's is when the daily check first saw the number, the CRM's is the account's last update. "
+        "The card shows the change and both dates. If the CRM is newer, it is kept and the website is flagged as out of date.",
+        "Address and care type changes come from the website. For a current client, the app says to call and confirm first.",
     ]),
     ("Billing rule", [
         "Revenue history and open AR above zero: the parent never changes. The old account stays as it is, "
@@ -57,9 +57,6 @@ SECTIONS = [
         "Moved: the name and at least two past details still match, so the same account is updated.",
         "If they are a current client, the app says to call first and ask if their address or phone changed.",
         "Current client means active, with revenue or open AR.",
-    ]),
-    ("Duplicates", [
-        "Two accounts for one building: the better one stays, and the other is marked Inactive and points to it.",
     ]),
     ("Safe to run every day", [
         "Synced and left out items are remembered, so the same change never comes back.",

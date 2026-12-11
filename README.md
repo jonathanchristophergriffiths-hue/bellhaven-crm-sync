@@ -100,11 +100,9 @@ There are two ways to run it. Both only read the CRM.
 - After a write, the account is read back to confirm it saved and nothing else on it changed.
 - If the site looks broken or loses more than 20% of its locations, the run stops and lists nothing.
 
-## Newest record wins
+## New data wins
 
-For a value that can change, such as the phone, the newest confirmed record wins, so the website and the CRM end up matching.
+Address, phone and care type can change. The newest record wins, so the website and the CRM match. Active customers are encouraged to tell us when their address, phone or care type changes, so the newest record is one they confirmed.
 
-- The website's date is when the daily check first saw that value (saved in `website_values`). The CRM's is the account's `updated_at`.
-- Website newer: the card shows the change and both dates.
-- CRM newer: nothing is written, and a note at the top says the website is out of date.
-- No dates: the website is used, and the card says so.
+- **Phone:** the app compares dates. The website's is when the daily check first saw the number (saved in `website_values`). The CRM's is the account's `updated_at`. The card shows the change and both dates. If the CRM is newer, it is kept and the website is flagged as out of date.
+- **Address and care type:** changes come from the website. For a current client, the app says to call and confirm first.
