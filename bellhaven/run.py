@@ -17,7 +17,8 @@ def run(store, crm, base_url, scrape=scraper.scrape):
                                   "Stopping so a broken page does not flag good accounts as gone.")
     result = matcher.build(locations, crm.accounts(), crm.contacts(), config.PARENT_NAME)
     summary = {"locations": len(locations), "counts": store.sync(result["proposals"]),
-               "warnings": warnings + result["warnings"], "matches": result["matches"]}
+               "warnings": warnings + result["warnings"], "matches": result["matches"],
+               "unlisted": result["unlisted"]}
     store.log_run(summary)
     return summary
 

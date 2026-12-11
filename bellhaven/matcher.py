@@ -12,7 +12,7 @@ from collections import defaultdict
 from datetime import date
 
 from . import normalize as norm
-from . import veracity
+from . import ownership, veracity
 
 # Fields compared again right before writing. If any changed, the write is refused.
 WATCHED = ["name", "parent_id", "care_type", "phone", "billing_street", "billing_city", "billing_state",
@@ -83,8 +83,12 @@ def evidence(location, account, contacts):
 
 # ---------- building proposals ----------
 
+FIX_LABELS = {"parent_id": "wrong parent", "name": "old name", "billing_street": "address", "billing_zip": "zip",
+              "care_type": "care type"}
+
+
 def _proposal(kind, title, why, confidence, ops, key, accounts=(), location=None,
-              contacts=None, depends_on=None, advice="", agrees=None, caps=None):
+              contacts=None, depends_on=None, advice="", agrees=None, caps=None, owner=None):
     # The id comes from the decision itself, not from the evidence, so a decided
     # item keeps its id on every later run and is never proposed again.
     digest = hashlib.sha256(json.dumps([kind, *key]).encode()).hexdigest()[:16]
@@ -97,7 +101,7 @@ def _proposal(kind, title, why, confidence, ops, key, accounts=(), location=None
     return {
         "scores": scores, "at_stake": at_stake, "website": _website_values(location),
         "id": digest, "kind": kind, "title": title, "why": why, "confidence": confidence,
-        "advice": advice, "ops": ops, "depends_on": depends_on,
+        "advice": advice, "owner": owner, "ops": ops, "depends_on": depends_on,
         "source_url": location["url"] if location else "",
         "accounts": [{
             "id": a["account_id"], "name": a["name"], "parent": a["parent_name"] or "(none)",
@@ -197,6 +201,11 @@ def propose_contact_update(account, fields, told_by):
         agrees={v: not set(fields) & set(veracity.FIELDS[v]) for v in veracity.WEIGHTS})
 
 
+def _owner(location, account, contacts):
+    people = contacts.get(account["account_id"], [])
+    return ownership.check(account, people, signals(location, account, people))
+
+
 def _propose_fix(location, account, parent, contacts, tied):
     """Parent, name and zip fixes for the surviving account. Returns proposals."""
     out, changes, why, notes = [], {}, [], []
@@ -238,7 +247,8 @@ def _propose_fix(location, account, parent, contacts, tied):
         out.append(_proposal(
             kind, f"{verb}: {account['name']}" + (f" → {location['name']}" if "name" in changes else ""),
             why, "Medium" if tied else "High", [_patch(account, changes, " ".join(notes))],
-            [account["account_id"], sorted(changes.items())], [account], location, contacts))
+            [account["account_id"], sorted(changes.items())], [account], location, contacts,
+            owner=_owner(location, account, contacts) if "parent_id" in changes else None))
     if norm.is_po_box(account["billing_street"]):
         out.append(_proposal(
             "address", f"Replace PO box with street address: {account['name']}",
@@ -261,7 +271,8 @@ def _propose_chow(location, account, parent, contacts):
         "High",
         [_create(location, parent, f"Change of ownership. Billing history stays on {account['account_id']}."),
          _patch(account, {"chow_current_account": "$NEW_ID"})],
-        [account["account_id"], _place_key(location)], [account], location, contacts)
+        [account["account_id"], _place_key(location)], [account], location, contacts,
+        owner=_owner(location, account, contacts))
 
 
 def _propose_extra(location, extra, keeper, parent, contacts, depends_on):
@@ -289,7 +300,7 @@ def _propose_extra(location, extra, keeper, parent, contacts, depends_on):
         [extra["account_id"], keeper["account_id"]], [extra, keeper], location, contacts, depends_on)
 
 
-def _propose_departed(account, accounts):
+def _propose_departed(account, accounts, contacts):
     """An account under Bellhaven that the website no longer lists."""
     successor = next((a for a in accounts if a is not account and a["status"] == "Active" and not settled(a)
                       and a["parent_id"] and a["parent_id"] != account["parent_id"]
@@ -298,13 +309,17 @@ def _propose_departed(account, accounts):
                       and norm.zip5(a["billing_zip"]) == norm.zip5(account["billing_zip"])), None)
     gone = "This account is under Bellhaven, but the website does not list this community."
     if successor is None:
+        same_phone = [a["name"] for a in accounts if a is not account and norm.phone(account["phone"])
+                      and norm.phone(a["phone"]) == norm.phone(account["phone"])]
         return _proposal(
             "review", f"No longer on the website: {account['name']}",
-            [gone, "No other CRM account shares its address, so the new owner is unknown.",
+            [gone, f"Its phone is also on {', '.join(same_phone)}. Check there first." if same_phone
+             else "No other CRM account shares its address or phone, so the new owner is unknown.",
              "Missing from a website is not proof of a sale or closure, so the parent stays and a person checks."],
             "Medium", [_patch(account, {"status": "Needs Review"},
                               "Not listed on the Bellhaven website. Confirm current owner or closure.")],
             [account["account_id"]], [account], caps={"parent": veracity.NOT_LISTED},
+            owner=ownership.check(account, contacts.get(account["account_id"], [])),
             advice="If this customer left, archiving is recommended, so we can pull up their name if they come back.")
     different = norm.differences({"parent": successor["parent_name"], "name": successor["name"],
                                   "street": successor["billing_street"], "city": successor["billing_city"],
@@ -378,7 +393,11 @@ def build(locations, accounts, contact_rows, parent_name):
             if keeper["status"] != "Active":
                 warnings.append(f"{location['name']} is on the website, but its CRM account "
                                 f"{keeper['account_id']} is {keeper['status']}.")
-            result = "Needs a fix" if fixes else "Duplicates found" if len(found) > 1 else "Confident match"
+            problems = [label for key, label in FIX_LABELS.items()
+                        if any(key in op["fields"] for p in fixes for op in p["ops"])]
+            if len(found) > 1:
+                problems.append("duplicate accounts")
+            result = f"Match, needs a fix: {', '.join(problems)}" if problems else "Confident match"
         else:
             keeper = max(sorted(found, key=lambda a: a["account_id"]),
                          key=lambda a: money(a, "outstanding_ar"))
@@ -386,14 +405,23 @@ def build(locations, accounts, contact_rows, parent_name):
             if len(found) > 1:
                 warnings.append(f"{location['name']}: several accounts with open AR. Only {keeper['account_id']} "
                                 "is proposed now. The rest are linked on the run after it is approved.")
-            result = "Change of ownership"
+            result = "Match, needs a fix: wrong parent, billing rule applies"
         matches.append({"location": location["name"], "url": location["url"],
                         "account_id": keeper["account_id"], "account": keeper["name"],
                         "differences": norm.differences(location, keeper), "result": result})
 
+    unlisted = []
     for account in open_accounts:
-        if account["parent_id"] == parent["account_id"] and account["account_id"] not in used \
-                and account["status"] == "Active":
-            proposals.append(_propose_departed(account, facilities))
+        if account["account_id"] in used:
+            continue
+        if account["parent_id"] == parent["account_id"] and account["status"] == "Active":
+            proposals.append(_propose_departed(account, facilities, contacts))
+            unlisted.append({"account_id": account["account_id"], "account": account["name"],
+                             "result": "Under Bellhaven, not on the website: "
+                             + ("sold" if proposals[-1]["title"].startswith("Sold") else "owner unknown")})
+        elif not account["parent_id"]:
+            # Nothing ties it to Bellhaven, so a Bellhaven check has no reason to change it.
+            unlisted.append({"account_id": account["account_id"], "account": account["name"],
+                             "result": "No parent, not on the website: no sign it is Bellhaven, left alone"})
 
-    return {"proposals": proposals, "matches": matches, "warnings": warnings}
+    return {"proposals": proposals, "matches": matches, "unlisted": unlisted, "warnings": warnings}

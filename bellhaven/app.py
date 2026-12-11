@@ -11,7 +11,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import config, contacts, notes, run, sync, systems, veracity
+from . import config, contacts, notes, ownership, run, sync, systems, veracity
 from .crm import Crm, CrmError
 from .scraper import ScrapeError
 from .store import Store
@@ -133,6 +133,16 @@ def render_account(account):
     return f'<p>{facts}</p><div class="scroll"><table>{lines}</table></div>'
 
 
+def render_owner(owner):
+    """Who the account belonged to, who it belongs to now, and how to find out if that is unclear."""
+    rows = "".join(f"<tr><th>{escape(label)}</th><td>{escape(value)}</td></tr>" for label, value in owner["rows"])
+    title, steps = (("Steps to find the owner or archive", ownership.ARCHIVE_STEPS) if owner["steps"] == "archive"
+                    else ("Steps to verify the owner", ownership.OWNER_STEPS))
+    return (f'<div class="change"><b class="{"good" if owner["verified"] else "low"}">{escape(owner["verdict"])}</b>'
+            f'<div class="scroll"><table>{rows}</table></div><details><summary>{title}</summary><ol>'
+            + "".join(f"<li>{escape(s)}</li>" for s in steps) + "</ol></details></div>")
+
+
 def render_card(row, names, typed=None):
     p = sync.with_edits(row)
     open_item = row["status"] in ("pending", "failed")
@@ -143,6 +153,8 @@ def render_card(row, names, typed=None):
         out.append(f'<div class="msg {"err" if row["status"] == "failed" else ""}">{escape(row["message"])}</div>')
     if p["advice"] and open_item:
         out.append(f'<div class="msg note">{escape(p["advice"])}</div>')
+    if p.get("owner"):
+        out.append(render_owner(p["owner"]))
     out.append(render_values(row, p, typed or {}, open_item))
     links = f' · <a href="{escape(p["source_url"])}" target="_blank" rel="noreferrer">Website page</a>' if p["source_url"] else ""
     out.append("<details><summary>Evidence and exact changes</summary>" + "".join(render_change(op, names) for op in p["ops"])
@@ -175,14 +187,23 @@ def render_list(rows, names, typed):
     return f'<form method="post" action="/sync">{KEY}<button disabled hidden></button>{cards}'
 
 
-def render_matches(matches):
+def render_matches(matches, unlisted):
+    kinds = {}
+    for m in [*matches, *unlisted]:
+        kind = m["result"].split(":")[0]
+        kinds[kind] = kinds.get(kind, 0) + 1
+    totals = "".join(f"<li><b>{count}</b> {escape(kind)}</li>" for kind, count in kinds.items())
+    others = "".join(f'<tr><td>{crm_link(m["account_id"], m["account"])}</td><td>{escape(m["result"])}</td></tr>' for m in unlisted)
     lines = "".join(
         f'<tr><td><a href="{escape(m["url"])}" target="_blank" rel="noreferrer">{escape(m["location"])}</a></td>'
         f'<td>{crm_link(m["account_id"], m["account"]) if m["account_id"] else "none"}</td>'
         f'<td>{escape(m["result"])}</td><td>{escape(", ".join(m.get("differences", [])) or "none")}</td></tr>'
         for m in matches)
-    return ('<div class="card scroll"><table><tr><th>Website</th><th>CRM account at last check</th><th>Result</th>'
-            f"<th>Parent, name, address or care that differs</th></tr>{lines}</table></div>")
+    return (f'<div class="card"><ul>{totals}</ul></div>'
+            '<div class="card scroll"><table><tr><th>Website</th><th>CRM account at last check</th><th>Result</th>'
+            f"<th>Parent, name, address or care that differs</th></tr>{lines}</table></div>"
+            '<h2>In the CRM, not on the website</h2><div class="card scroll"><table><tr><th>CRM account</th><th>Result</th></tr>'
+            f"{others}</table></div>")
 
 
 def render_page(store, tab="pending", extra="", message="", error="", typed=None):
@@ -202,7 +223,7 @@ def render_page(store, tab="pending", extra="", message="", error="", typed=None
     if error:
         body.append(f'<div class="msg err" role="alert">{escape(error)}</div>')
     if tab == "matches":
-        body.append(render_matches(groups["matches"]))
+        body.append(render_matches(groups["matches"], last.get("unlisted", []) if last else []))
     elif tab in groups:
         if tab == "pending" and last:
             body.append(f'<p class="mute">Website last checked {escape(last["at"])}: {last["locations"]} communities. '

@@ -448,3 +448,31 @@ def test_a_customer_who_left_can_be_archived(store, crm):
     push(store, crm, row["id"])
     saved = crm.get("0016PVXH4B25HWR7QE")
     assert (saved["status"], saved["name"], saved["parent_id"]) == ("Inactive", "Bellhaven of Coldwater", BELLHAVEN)
+
+
+# ---------- match types and ownership ----------
+
+def test_every_location_gets_a_plain_match_type(store, crm):
+    results = {m["location"]: m["result"] for m in go(store, crm)["matches"]}
+    assert results["Bellhaven of Batavia"] == "No CRM account"
+    assert results["Bellhaven of Tiffin"] == "Match, needs a fix: wrong parent, billing rule applies"
+    assert results["Bellhaven of Kettering"] == "Match, needs a fix: wrong parent, old name, duplicate accounts"
+    assert results["Bellhaven Crossings of Lima"].startswith("Match, needs a fix: wrong parent")
+
+
+def test_owner_needs_more_than_an_address(store, crm):
+    go(store, crm)
+    moves = {r["body"]["title"]: r["body"]["owner"]["verified"] for r in pending(store, "reparent")}
+    assert len(moves) == 4
+    assert [t for t, ok in moves.items() if not ok] == [t for t in moves if "Kettering" in t]
+    assert all(r["body"]["owner"]["verified"] for r in pending(store, "chow"))
+    assert all(r["body"]["owner"]["steps"] == "archive" for r in pending(store, "review"))
+
+
+def test_accounts_with_no_parent_and_no_bellhaven_link_are_left_alone(store, crm):
+    unlisted = go(store, crm)["unlisted"]
+    alone = {u["account_id"] for u in unlisted if u["result"].startswith("No parent")}
+    before = {i: crm.get(i) for i in alone}
+    assert len(alone) == 18
+    push_all(store, crm)
+    assert before == {i: crm.get(i) for i in alone}

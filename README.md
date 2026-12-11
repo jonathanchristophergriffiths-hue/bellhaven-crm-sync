@@ -25,6 +25,7 @@ Tests: `pip install pytest`, then `python -m pytest`. They use a saved copy of t
 | `scraper.py` | Crawls the website from the home page |
 | `normalize.py` | Makes streets, names, care labels and phones comparable |
 | `matcher.py` | Matches locations to accounts, including the billing rule |
+| `ownership.py` | Who an account belongs to, and the steps when that is unclear |
 | `veracity.py` | Percent for each variable |
 | `rules.py` | What each field depends on and how often it changes |
 | `sync.py` | Typed values, and the order things are written |
@@ -42,6 +43,14 @@ Tests: `pip install pytest`, then `python -m pytest`. They use a saved copy of t
 - **Match:** same street and state with the same zip or city, or the same name in the same city.
 - **Not a match:** the same name in another city.
 - **Mixed-up data stops the run:** one account matching two locations, or two locations at one address.
+
+## Verifying the owner
+
+When the website and the CRM name different parents, the app shows who the account belonged to and how it was used: parent, past revenue, open AR now and contacts. The owner counts as supported when the address and at least one more detail (name, phone or administrator) agree with the website. If only the address agrees, it says to check the owner first and gives the steps.
+
+If a Bellhaven account is not on the website and no new owner is found, it becomes Needs Review, with steps to find the owner or archive it. The sandbox has no created date, so that step points to Created Date and Account History in Salesforce.
+
+Accounts with no parent and no link to Bellhaven are listed but never changed.
 
 ## Veracity
 

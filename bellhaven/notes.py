@@ -1,5 +1,5 @@
 """The How it works tab: the logic in plain words, kept beside the code that does it."""
-from . import rules, systems
+from . import ownership, rules, systems
 
 SECTIONS = [
     ("What it does", [
@@ -13,6 +13,18 @@ SECTIONS = [
         "The same building is a match. So is the same name in the same city.",
         "The same name in another city is not a match. Amberly Manor in Colorado is not the one in Ohio.",
     ]),
+    ("What each location is called", [
+        "Confident match: everything agrees, so nothing changes.",
+        "Match, needs a fix: the right account, but the parent, name, address, zip or care is wrong, or it has duplicates.",
+        "No CRM account: the location is on the website only, so one is created.",
+        "Under Bellhaven, not on the website: sold if another owner has an account there, otherwise Needs Review.",
+    ]),
+    ("SOP: the website and CRM name different parents", [
+        "The app looks for a second detail besides the address: name, phone or administrator.",
+        "One or more agree: the owner is supported. Only the address agrees: check the owner first.",
+        *ownership.OWNER_STEPS,
+    ]),
+    ("SOP: not on the website and no known owner", ownership.ARCHIVE_STEPS),
     ("Veracity percent", [
         "Each variable gets a percent for how likely its value is to be true.",
         "The more the website and the CRM agree, the higher every percent goes.",
