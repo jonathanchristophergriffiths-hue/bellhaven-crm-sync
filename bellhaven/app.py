@@ -209,7 +209,7 @@ def schedule_line():
         except (OSError, ValueError, KeyError, IndexError):
             _github["text"] = "GitHub's last run could not be read."
         _github["at"] = time.time()
-    return f"Runs daily at 14:07 UTC on GitHub Actions, and at 6 AM by cron. {_github['text']}"
+    return f"Scheduled daily at 14:07 UTC on GitHub Actions. {_github['text']} A cron file for a server is in schedule/crontab."
 
 
 def waiting(rows, view="low"):
